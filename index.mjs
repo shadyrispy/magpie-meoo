@@ -56,6 +56,8 @@ import { createRefreshLock } from "./src/refresh-lock.mjs"
 import { createUsageCache } from "./src/usage-cache.mjs"
 import { rewriteRefusal } from "./src/status.mjs"
 import { uidOf } from "./src/credential.mjs"
+import { MAX_BODY_BYTES, isChatCompletionUrl, shrinkBodyText } from "./src/body-shrink.mjs"
+import { discoverWebCookie } from "./src/web-cookie.mjs"
 
 // ── 配置 ──────────────────────────────────────────────────────────────
 
@@ -103,6 +105,18 @@ const MODELS = [
   ["glm-5.2-fast-preview", "GLM-5.2 Fast Preview", 1_000_000, 65_536, 16, 56, 4, false, true],
 ]
 
+/**
+ * 思考档位：AI SDK 的 openai-compatible 线把 reasoningEffort 映射成请求体的
+ * reasoning_effort，对应会话 UI 的 快速 / 适中 / 极致 三档。
+ * 2026-11 用 qwen3.8-flash 实测三档都被网关接受且真实改变思考长度；
+ * 不带该参数时走上游默认思考。只给 capabilities.reasoning 为真的模型挂档位。
+ */
+const REASONING_VARIANTS = {
+  low: { reasoningEffort: "low" },
+  medium: { reasoningEffort: "medium" },
+  high: { reasoningEffort: "high" },
+}
+
 /** 静态模型表（未登录 / 拉取失败时兜底） */
 function staticModels() {
   const out = {}
@@ -118,6 +132,8 @@ function staticModels() {
         cache: { read: perK(cacheRate), write: 0 },
       },
       limit: { context, output },
+      // 思考档位可选值（magpie 模型条目的 variants 字段）：不挂就没有 快速/适中/极致。
+      ...(reasoning ? { variants: REASONING_VARIANTS } : {}),
       // config 钩子的静态模型走 modalities；capabilities.input 是 provider.models 路径的字段。
       // 两个都写，避免「只写 capabilities 而 config 路径读不到模态」。
       modalities: { input: ["text"], output: ["text"] },
@@ -489,14 +505,33 @@ export const MeooAuthPlugin = async (_ctx, _options = {}) => {
           let body = init?.body
           if (body === undefined && req) body = await req.text()
 
-          // TODO: 按需改写 body（meoo 网关吃标准 OpenAI chat/completions，无需改写）
+          // Meoo 网关对单个请求体有 1 MiB 硬上限。长会话（历史图片 / 大段工具
+          // 输出 / 大 schema）序列化后轻易超过，上游直接 413。这里先按 UTF-8
+          // 字节预算把 messages 分级裁剪（tools 与最后一条永远保留）。
+          const chat = isChatCompletionUrl(url)
+          if (chat && typeof body === "string") body = shrinkBodyText(body)
 
-          const res = await fetch(url, {
-            method: init?.method ?? "POST",
-            headers,
-            body,
-            signal: init?.signal ?? req?.signal ?? AbortSignal.timeout(300_000),
-          })
+          const send = () =>
+            fetch(url, {
+              method: init?.method ?? "POST",
+              headers,
+              body,
+              signal: init?.signal ?? req?.signal ?? AbortSignal.timeout(300_000),
+            })
+
+          let res = await send()
+
+          // 压到安全水位仍被 413：网关对这份内容仍不收，再压到一半重试一次。
+          if (chat && res.status === 413 && typeof body === "string") {
+            const smaller = shrinkBodyText(body, Math.floor(MAX_BODY_BYTES / 2))
+            if (smaller !== body) {
+              try {
+                await res.body?.cancel?.()
+              } catch {}
+              body = smaller
+              res = await send()
+            }
+          }
 
           // 模型不存在 → 返回 404，magpie 只搁置这个模型
           // if (res.status === 404) { ... }
@@ -581,7 +616,7 @@ export const MeooAuthPlugin = async (_ctx, _options = {}) => {
       const key = `${provider?.id || PROVIDER}\n${account}`
       return checkinLock.run(key, async () => {
         try {
-          const r = await doCheckin(auth, http)
+          const r = await doCheckin(auth, http, _ctx?.client ?? null)
 
           // 厂商没有签到功能（Meoo：没有网页 Cookie 就是这种，说明写进 message）
           if (!r.supported) {
@@ -809,15 +844,26 @@ async function fetchUsage(auth, http = fetch) {
 
 // ── 签到：每日登录积分（网页 Cookie）────────────────────────────────
 
-async function doCheckin(auth, http = fetch) {
+async function doCheckin(auth, http = fetch, client = null) {
   const snap = snapshotOf(auth);
   if (!snap) throw expired();
+
+  // 没有 Cookie 时先只读地扫本机浏览器：用户已在系统浏览器登录过 meoo.com 时，
+  // 不必让他再 F12 复制一遍。只认 user_id === 当前 uid 的那份会话。
+  let working = snap;
+  if (!working.cookie) {
+    const got = await recoverWebCookie(working, http, client, auth);
+    if (got) working = { ...working, cookie: got.cookie };
+  }
+
   try {
-    const r = await dailyLogin(snap, http);
+    const r = await dailyLogin(working, http);
     if (r.unsupported) {
       return {
         supported: false,
-        message: "该账号没有补充网页 Cookie —— 设备授权拿不到它，暂不能领每日积分",
+        message: working.cookie
+          ? "该账号没有可用的网页 Cookie"
+          : "该账号没有网页 Cookie（设备授权拿不到它），本机浏览器里也没找到属于这个账号的登录态 —— 请用「浏览器登录」或手动粘贴 Cookie",
       };
     }
     if (r.already) {
@@ -829,8 +875,42 @@ async function doCheckin(auth, http = fetch) {
     // 上游既没发也没说已领 —— 按未开放处理，不硬凑成功。
     return { supported: true, granted: false, message: "上游未发放今日积分（也没有已领标记）" };
   } catch (e) {
-    if (e instanceof MeooError && e.signIn) throw e;
+    // 已保存的 Cookie 失效（401 / 重定向登录页）：再从本机浏览器找一次新会话，
+    // 换到不同的 Cookie 就重试一轮；找不到或还是失败才把错误抛给调用方。
+    if (e instanceof MeooError && e.signIn && working.cookie) {
+      const got = await recoverWebCookie(working, http, client, auth);
+      if (got && got.cookie !== working.cookie) {
+        const retry = await dailyLogin({ ...working, cookie: got.cookie }, http);
+        if (retry.already) {
+          return { supported: true, alreadyToday: true, ...(retry.balanceAfter != null ? { balance: retry.balanceAfter } : {}) };
+        }
+        if (retry.granted) {
+          return { supported: true, granted: true, credit: retry.amount ?? 0, ...(retry.balanceAfter != null ? { balance: retry.balanceAfter } : {}) };
+        }
+        return { supported: true, granted: false, message: "上游未发放今日积分（也没有已领标记）" };
+      }
+    }
     throw e;
+  }
+}
+
+/**
+ * 从本机浏览器找回 web Cookie，并（可选）写回 magpie 的账号记录。
+ * 找不到返回 null —— 不把「没找到」当成错误，签到会给出可操作的提示。
+ */
+async function recoverWebCookie(snap, http, client, auth) {
+  try {
+    const got = await discoverWebCookie({ uid: snap.userId, fetchImpl: http, origin: BASE });
+    if (!got) return null;
+    if (client?.auth?.set) {
+      await client.auth.set({
+        path: { id: PROVIDER },
+        body: { ...auth, access: mergeIntoSnapshot(auth, { cookie: got.cookie }) },
+      });
+    }
+    return got;
+  } catch {
+    return null;
   }
 }
 

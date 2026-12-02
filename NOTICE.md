@@ -42,6 +42,23 @@
   - `packages/qoder`：参数先于名字到达的 tool_call 缓冲，以及流末无名调用不向外发送的边界（`src/openai-sse.mjs`）
   - `packages/raccoon`：签到前后账单按稳定 ID 求差、一次性奖励防双计（`src/checkin.mjs`）
 
+## Fish-under-sea/opencode-meoo-auth
+
+- 仓库：https://github.com/Fish-under-sea/opencode-meoo-auth
+- 许可：MIT
+- 吸收内容：
+  - `index.mjs` 的请求体分级瘦身（`shrinkChatBody` / `sliceBytes` / `headTailBytes`）与 413 减半重试策略 → `src/body-shrink.mjs`
+  - 思考档位 `variants`（`low/medium/high` → `reasoningEffort`）的声明方式 → `index.mjs` 的 `REASONING_VARIANTS`
+  - 网关 1 MiB 上限与安全水位的实测结论
+
+## makise2060/magpie-meoo-auth
+
+- 仓库：https://github.com/makise2060/magpie-meoo-auth
+- 许可：MIT
+- 吸收内容：
+  - 本机 Chromium Cookie 库只读查询（复制到临时目录 + `bun:sqlite`/`node:sqlite`）与 v10/v11/v20 解密边界 → `src/web-cookie.mjs`
+  - Safe Storage 密码来源（macOS Keychain / Windows DPAPI / Linux peanuts）与按 `user_id === uid` 严格匹配找回会话的策略 → `src/web-cookie.mjs`
+
 ## sabercomo/magpie-workbuddy-plus
 
 - 仓库：https://github.com/sabercomo/magpie-workbuddy-plus

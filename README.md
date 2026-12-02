@@ -6,15 +6,17 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 
 - 🔑 **设备授权登录**：走官方 CLI 的同一套通道（`meoo.com/cli/login`），浏览器确认授权即完成，不建 OAuth 应用。
 - 📊 **积分余额（auth.usage）**：`GET /open/v1/cli-compat/account/points`，钱包型余额（积分无窗口上限）。
-- 🎁 **每日登录积分（auth.checkin）**：`GET /api/mc/entitlement/init`，官方网页侧的每日积分。
+- 🎁 **每日登录积分（auth.checkin）**：`GET /api/mc/entitlement/init`，官方网页侧的每日积分；没有 Cookie 时先只读地扫本机浏览器，按 uid 严格找回会话。
 - 🧠 **模型目录（provider.models）**：有项目 AK 时实时拉 `api.meoo.host` 网关目录；否则用内置兜底表。
 - ⚡ **OpenAI 兼容反代（auth.loader）**：项目 AK 直连 `api.meoo.host/meoo-ai/compatible-mode/v1`。
+- 📦 **1 MiB 请求体自动瘦身**：网关对单请求体硬限 1 MiB；超过时按字节预算逐级裁剪历史（图片 → 超长文本 → 最旧对话，tools 与最后一条始终保留），遇 413 再压一半重试一次。
+- 🎚️ **思考档位（variants）**：reasoning 模型提供 `low / medium / high` 三档（会话 UI 的 快速 / 适中 / 极致），对应请求体的 `reasoning_effort`。
 
 ## 登录方式
 
 1. **浏览器登录（推荐）**：自动打开受控 Chromium 窗口，你在页面里正常登录 Meoo，Cookie 自动取回 —— 一步完成「身份 + 个人 AK + 项目 AK + 签到凭据」，之后无需任何粘贴。
 2. **粘贴网页 Cookie**：F12 复制 meoo.com 的整段 Cookie 粘进来，效果同上（自动开浏览器失败时的兜底）。
-3. **设备授权**：官方 CLI 的 `meoo.com/cli/login` 通道；注意这条通道**拿不到网页 Cookie**，签不了到，需要签到请用方式 1/2。
+3. **设备授权**：官方 CLI 的 `meoo.com/cli/login` 通道；注意这条通道**拿不到网页 Cookie**，签不了到。签到触发时会先尝试从本机浏览器（Chrome / Edge / Brave / Chromium / Vivaldi / Firefox）**只读**找回属于这个账号的 meoo.com 会话；找不到再按方式 1/2 补。
 4. **粘贴个人 AK**：只有 `meoo_ak_…` 时用；不能签到，项目 AK 需另行补充。
 
 ## 模型与费率（官方 pricing.md，每 1k tokens 扣积分）
@@ -54,8 +56,15 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 「每日登录积分」（2000 积分/天）是**网页侧**权益，认**网页 Cookie**：
 
 - 用**浏览器登录 / 粘贴 Cookie** 方式登录的账号：Cookie 已在快照里，签到直接可用。
-- 只用**设备授权**的账号：明确报「无网页 Cookie，暂不能领每日积分」——**不假装成功**；补一次 Cookie 即可。
-- Cookie 失效（401 / 重定向登录页）→ magpie 标记需重新登录；项目 AK 不受影响，模型照常可调。
+- 只用**设备授权**的账号：触发签到时会先只读地扫本机浏览器的 Cookie 库，**严格校验 `user_id === 当前账号 uid`** 后才采用；找不到就如实报「无网页 Cookie」，**不假装成功**，并提示补一次 Cookie。
+- 找回的会话会写回 magpie 的账号快照（`access` 里的 `cookie` 字段），下次直接复用。
+- 自动找回的边界：只读（Cookie 库先复制到临时目录）、只认 `user_id === uid` 的会话、Windows Chrome 127+ 的 App-Bound（v20）解不开就跳过。macOS 首次读取 Chrome 的 Safe Storage 可能弹一次钥匙串授权，选「始终允许」后不再询问；不想让插件读浏览器库可设 `MEOO_COOKIE_AUTOLOAD=0`（仍可手动粘贴 Cookie）。
+- Cookie 失效（401 / 重定向登录页）→ 会再找回一次；仍失败才报错。项目 AK 不受影响，模型照常可调。
+
+## 网关限制与思考档位
+
+- **1 MiB 单请求上限**：长会话（历史图片、大段工具输出、大 schema）会在网关侧 413。插件在 `chat/completions` 发出前把 messages 压到 900 KiB 安全水位（tools 与最后一条保留，带 `tool_calls` 的 assistant 与对应 tool 结果成对删除），仍 413 时再压到一半重试一次；其它请求（`/models`、控制面）原样转发。
+- **思考档位**：`reasoning` 模型挂三档 `variants`（`low / medium / high` → `reasoning_effort`）。2026-11 实测 qwen3.8-flash 三档均被接受且真实改变思考长度；不带参数走上游默认。
 
 ## 三种凭证的关系（来自 meoo2api 的一手实测）
 
@@ -76,7 +85,7 @@ magpie plugin add meoo-auth
 ## 测试与自检
 
 ```bash
-npm test              # 403 条单测（协议层 + 插件接入，网络全打桩）
+npm test              # 432 条单测（协议层 + 插件接入，网络全打桩）
 node scripts/check.mjs  # scaffold 自检 45 项
 ```
 
@@ -84,6 +93,8 @@ node scripts/check.mjs  # scaffold 自检 45 项
 
 - [LazyBonesLZY/meoo2api](https://github.com/LazyBonesLZY/meoo2api)（MIT）：设备授权、积分端点、每日积分响应形状与「Cookie 需手动补」的结论均来自它的 Go 实现（`internal/checkin/checkin.go`、`internal/account/*.go`）的一手实测。
 - [ali-meoo/meoo-cli](https://github.com/ali-meoo/meoo-cli)（MIT）：设备授权流程的官方参照。
+- [Fish-under-sea/opencode-meoo-auth](https://github.com/Fish-under-sea/opencode-meoo-auth)（MIT）：1 MiB 请求体分级瘦身与 413 重试、思考档位设计。
+- [makise2060/magpie-meoo-auth](https://github.com/makise2060/magpie-meoo-auth)（MIT）：本机浏览器 Cookie 库只读找回与按 uid 严格匹配。
 - 模板的完整开发文档在 [docs/TEMPLATE-README.md](./docs/TEMPLATE-README.md)（scaffold 原版 README）。
 
 ## License
