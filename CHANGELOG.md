@@ -3,6 +3,12 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.0 — 2026-12-02
+
+- 网关 1 MiB 请求体自动瘦身：超限时按字节预算逐级裁剪历史（图片 → 超长文本 → 最旧对话，tools 与最后一条始终保留），遇 413 再压一半重试一次
+- reasoning 模型新增思考三档 `low / medium / high`（会话 UI 的 快速 / 适中 / 极致，对应 `reasoning_effort`）
+- 签到 Cookie 本机自动找回：无 Cookie 或 Cookie 失效时，只读扫 Chrome / Edge / Brave / Chromium / Vivaldi / Firefox，按 `user_id === uid` 严格匹配后写回账号快照
+
 ## 0.1.1 — 2026-11-15
 
 - 积分额度按来源批次分窗（订阅 / 每日登录 / 邀请奖励），各带过期点——实测每日积分有效期 7 天（不是当天作废）
