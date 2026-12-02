@@ -43,6 +43,15 @@
     "meoo"
   ],
   "license": "MIT",
+  "author": "shadyrispy <144605632+shadyrispy@users.noreply.github.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shadyrispy/magpie-meoo.git"
+  },
+  "homepage": "https://github.com/shadyrispy/magpie-meoo#readme",
+  "bugs": {
+    "url": "https://github.com/shadyrispy/magpie-meoo/issues"
+  },
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
   },
