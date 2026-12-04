@@ -48,7 +48,7 @@
 //        · 凭据形状（JWT / 设备安装 id / `Bearer …` / `sk-…`）—— 一律不当作邀请码。
 
 import { createHash } from "node:crypto"
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { join } from "node:path"
 
 import { BASE } from "./context.mjs"
@@ -195,7 +195,7 @@ function slotOf(value) {
 }
 
 function cacheDirectory() {
-  return join(homedir(), ".cache", "magpie")
+  return join(homeDir(), ".cache", "magpie")
 }
 
 /** 由 code 派生分享链接（同 origin 闸门在 `referralShareUrl` 里；不合法就空串） */

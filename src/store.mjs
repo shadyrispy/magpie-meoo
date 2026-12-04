@@ -19,14 +19,14 @@
 
 import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, readdirSync } from "node:fs"
 import { randomUUID } from "node:crypto"
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { dirname, join } from "node:path"
 
 /** 插件前缀 —— 派生仓库改成自己的包名短名，避免和别人撞文件 */
 const PREFIX = "plugin-store"
 
 function cacheDir() {
-  return join(homedir(), ".cache", "magpie")
+  return join(homeDir(), ".cache", "magpie")
 }
 
 /**

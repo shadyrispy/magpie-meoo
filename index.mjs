@@ -158,6 +158,9 @@ export const MeooAuthPlugin = async (_ctx, _options = {}) => {
   // magpie 的 client 是 Proxy，未知字段返回 stub 函数（调用得 { data: undefined }，
   // 不是 Response），且读它的属性可能触发 Symbol.toPrimitive 异常。
   const http = typeof _options?.fetchImpl === "function" ? _options.fetchImpl : fetch
+  // 宿主判定：magpie 会传 _ctx.magpie（插件选项入口）；OpenCode 的入参没有它。
+  // 受控浏览器登录带 opened:true（magpie 专用），OpenCode 侧不暴露，避免双开浏览器。
+  const inMagpie = Boolean(_ctx?.magpie)
   // 同一 refresh_token 的并发续期合并成一次，成功后 60 秒内回放结果。
   // 键必须是凭据身份（refresh_token），不能用 provider id —— 同渠道多账号会串结果。
   const refreshLock = createRefreshLock({ replayMs: 60_000 })
@@ -261,6 +264,7 @@ export const MeooAuthPlugin = async (_ctx, _options = {}) => {
         },
       },
 
+      ...(inMagpie ? [
       // Cookie 登录（推荐）：自动开浏览器让用户登录，取回的 Cookie 一步完成
       // 「身份 + 个人 AK + 签到凭据」。没有可用浏览器时报错引导粘贴方式。
       {
@@ -324,6 +328,8 @@ export const MeooAuthPlugin = async (_ctx, _options = {}) => {
           };
         },
       },
+
+      ] : []),
 
       // Cookie 手动粘贴（自动开浏览器失败时的兜底）
       {

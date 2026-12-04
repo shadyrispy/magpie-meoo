@@ -32,7 +32,7 @@
 //   不要把返回值当契约；判定顺序（first → 最小正 order → 第一行）照抄宿主语义即可。
 
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { join } from "node:path"
 
 /**
@@ -194,7 +194,7 @@ export function readPreferredUid(provider, options = {}) {
     if (!isRecord(options)) return failure(PREFERRED_REASONS.badConfig)
 
     const configDir = options.configDir === undefined
-      ? join(homedir(), ".config", "magpie")
+      ? join(homeDir(), ".config", "magpie")
       : textOf(options.configDir)
     if (!configDir) return failure(PREFERRED_REASONS.badConfig)
 

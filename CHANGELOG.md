@@ -3,6 +3,12 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.2 — 2026-12-04
+
+- 社区包就绪：新增 `opencode.mjs`（OpenCode 1.x 入口）与 `opencode2.mjs`（OpenCode 2.x 适配层），`npm run export:community` 生成 `magpie-community/plugins` 的 `packages/meoo` 快照
+- 非 magpie 宿主不再显示浏览器登录（OpenCode 的适配层会双开浏览器）；OpenCode 2.x 不承载 usage/checkin
+- 缓存/配置路径统一走 $HOME（Bun 的 `os.homedir()` 不随测试沙箱变化，社区 `HOME=$(mktemp -d) bun test` 因此能隔离）
+
 ## 0.2.1 — 2026-12-04
 
 - 修复 provider 行一直显示模板占位图标（字母 A）：`auth.icon` 与 `package.json` 统一为官方 Meoo 图标

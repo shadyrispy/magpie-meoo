@@ -18,7 +18,8 @@
 
 import { existsSync, readFileSync, readdirSync, mkdtempSync, copyFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { homedir, tmpdir } from "node:os"
+import { homeDir } from "./home.mjs"
+import { tmpdir } from "node:os"
 import { createDecipheriv, pbkdf2Sync } from "node:crypto"
 import { execFileSync } from "node:child_process"
 
@@ -243,7 +244,7 @@ export function decryptChromiumValue(masterKey, rawValue, plainValue, platform =
 
 // ── 浏览器 Cookie 库位置 ──────────────────────────────────────────────
 
-const appData = () => process.env.LOCALAPPDATA || join(homedir(), "AppData", "Roaming")
+const appData = () => process.env.LOCALAPPDATA || join(homeDir(), "AppData", "Roaming")
 
 /** @returns {Array<{dir:string,safeStorage:string,label:string}>} */
 export function chromiumRoots() {
@@ -252,7 +253,7 @@ export function chromiumRoots() {
   if (explicit) out.push({ dir: explicit, safeStorage: "", label: "MEOO_WEB_PROFILE" })
 
   if (process.platform === "darwin") {
-    const a = join(homedir(), "Library", "Application Support")
+    const a = join(homeDir(), "Library", "Application Support")
     out.push({ dir: join(a, "Google", "Chrome"), safeStorage: "Chrome Safe Storage", label: "Chrome" })
     out.push({ dir: join(a, "Microsoft Edge"), safeStorage: "Microsoft Edge Safe Storage", label: "Edge" })
     out.push({ dir: join(a, "BraveSoftware", "Brave-Browser"), safeStorage: "Brave Safe Storage", label: "Brave" })
@@ -263,7 +264,7 @@ export function chromiumRoots() {
     out.push({ dir: join(appData(), "Microsoft", "Edge", "User Data"), safeStorage: "", label: "Edge" })
     out.push({ dir: join(appData(), "BraveSoftware", "Brave-Browser", "User Data"), safeStorage: "", label: "Brave" })
   } else {
-    const c = join(homedir(), ".config")
+    const c = join(homeDir(), ".config")
     out.push({ dir: join(c, "google-chrome"), safeStorage: "", label: "Chrome" })
     out.push({ dir: join(c, "chromium"), safeStorage: "", label: "Chromium" })
     out.push({ dir: join(c, "microsoft-edge"), safeStorage: "", label: "Edge" })
@@ -290,8 +291,8 @@ function profilesOf(root) {
 function firefoxProfiles() {
   const roots = []
   if (process.platform === "win32") roots.push(join(appData(), "Mozilla", "Firefox", "Profiles"))
-  else if (process.platform === "darwin") roots.push(join(homedir(), "Library", "Application Support", "Firefox", "Profiles"))
-  else roots.push(join(homedir(), ".mozilla", "firefox"))
+  else if (process.platform === "darwin") roots.push(join(homeDir(), "Library", "Application Support", "Firefox", "Profiles"))
+  else roots.push(join(homeDir(), ".mozilla", "firefox"))
   const out = []
   for (const root of roots) {
     if (!existsSync(root)) continue
