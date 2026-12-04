@@ -57,7 +57,7 @@ import { createUsageCache } from "./src/usage-cache.mjs"
 import { rewriteRefusal } from "./src/status.mjs"
 import { uidOf } from "./src/credential.mjs"
 import { MAX_BODY_BYTES, isChatCompletionUrl, shrinkBodyText } from "./src/body-shrink.mjs"
-import { discoverWebCookie } from "./src/web-cookie.mjs"
+import { recoverCheckinCookie } from "./src/checkin-cookie.mjs"
 
 // ── 配置 ──────────────────────────────────────────────────────────────
 
@@ -811,7 +811,7 @@ async function fetchUsage(auth, http = fetch) {
   const name = String(who?.username || who?.nickname || snap.username || snap.userId || "Meoo");
 
   // 有 Cookie 时按来源批次拆分（含过期点）——每日积分有效期 7 天，
-  // 订阅/邀请跟随周期，这些差别只有批次接口给。
+  // 订阅奖励跟随周期，这些差别只有批次接口给。
   let windows;
   if (snap.cookie) {
     try {
@@ -854,8 +854,8 @@ async function doCheckin(auth, http = fetch, client = null) {
   const snap = snapshotOf(auth);
   if (!snap) throw expired();
 
-  // 没有 Cookie 时先只读地扫本机浏览器：用户已在系统浏览器登录过 meoo.com 时，
-  // 不必让他再 F12 复制一遍。只认 user_id === 当前 uid 的那份会话。
+  // 没有 Cookie 时先尝试找回：本仓库版本会只读扫本机浏览器，社区包按上游审查
+  // 要求该入口为空实现（recoverCheckinCookie 返回 null）。只认 user_id === 当前 uid。
   let working = snap;
   if (!working.cookie) {
     const got = await recoverWebCookie(working, http, client, auth);
@@ -869,7 +869,7 @@ async function doCheckin(auth, http = fetch, client = null) {
         supported: false,
         message: working.cookie
           ? "该账号没有可用的网页 Cookie"
-          : "该账号没有网页 Cookie（设备授权拿不到它），本机浏览器里也没找到属于这个账号的登录态 —— 请用「浏览器登录」或手动粘贴 Cookie",
+          : "该账号没有网页 Cookie（设备授权拿不到它）—— 请用「浏览器登录」或手动粘贴 Cookie",
       };
     }
     if (r.already) {
@@ -906,7 +906,7 @@ async function doCheckin(auth, http = fetch, client = null) {
  */
 async function recoverWebCookie(snap, http, client, auth) {
   try {
-    const got = await discoverWebCookie({ uid: snap.userId, fetchImpl: http, origin: BASE });
+    const got = await recoverCheckinCookie({ uid: snap.userId, fetchImpl: http, origin: BASE });
     if (!got) return null;
     if (client?.auth?.set) {
       await client.auth.set({
