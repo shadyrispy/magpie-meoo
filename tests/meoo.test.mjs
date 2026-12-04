@@ -250,7 +250,8 @@ test("pointGrants：按来源批次解析剩余量与过期点（每日积分 7 
   const grants = await meoo.pointGrants("sessionid=x", net.fetch)
   assert.equal(grants.length, 2, "剩余 0 的批次不出现")
   assert.equal(grants[0].source, "SUBSCRIPTION")
-  assert.equal(grants[1].name, "登录赠送积分")
+  assert.equal(grants[0].name, "订阅赠送（本周期）")
+  assert.equal(grants[1].name, "登录赠送（7天）")
   assert.equal(grants[1].remaining, 1967)
   // 上游给北京时间无时区串，必须按 +08:00 解析成带 Z 的 ISO
   // （2026-11-21T23:59:59 北京 = 2026-11-21T15:59:59Z），不能靠宿主本地时区。
@@ -277,7 +278,7 @@ test("usage：有 Cookie 时按来源批次分窗（带 runsOutAt），无 Cooki
     { id: "meoo" },
   )
   assert.equal(u.windows.length, 2)
-  assert.equal(u.windows[0].name, "登录赠送积分")
+  assert.equal(u.windows[0].name, "登录赠送（7天）")
   assert.equal(u.windows[0].balance, 1967)
   assert.ok(u.windows[0].runsOutAt, "每日批次带过期点")
   assert.ok(!JSON.stringify(u).includes("sessionid=x"), "Cookie 不出现在 usage 里")

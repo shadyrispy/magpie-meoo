@@ -166,6 +166,14 @@ function cnIso(value) {
 // INVITE_REWARD…），每类下 grantDetails[] 给剩余量与 expiresDate。
 // 实测（2026-11-15）：每日登录积分有效期 **7 天**（不是当天作废），
 // 订阅/邀请奖励跟随周期（当前周期结束日过期）。
+//
+// 窗口名要把期限说清楚：上游 sourceTypeName 只有「登录赠送积分 / 订阅赠送积分」，
+// 单看名字分不出哪笔快过期。这里按来源改成带期限的短标签，其它来源保留上游名。
+const SOURCE_WINDOW_NAMES = {
+  DAILY_LOGIN: "登录赠送（7天）",
+  SUBSCRIPTION: "订阅赠送（本周期）",
+};
+
 export async function pointGrants(cookie, fetchImpl = fetch) {
   const res = await fetchImpl(`${ORIGIN}/api/mc/entitlement/get`, {
     headers: {
@@ -183,7 +191,8 @@ export async function pointGrants(cookie, fetchImpl = fetch) {
   const out = [];
   for (const g of grants) {
     const source = String(g?.sourceType || "OTHER");
-    const name = String(g?.sourceTypeName || source);
+    const rawName = String(g?.sourceTypeName || source);
+    const name = SOURCE_WINDOW_NAMES[source.toUpperCase()] || rawName;
     for (const gd of Array.isArray(g?.grantDetails) ? g.grantDetails : []) {
       const remaining = Number(gd?.remainingAmount);
       const expires = cnIso(gd?.expiresDate);
