@@ -28,13 +28,13 @@
 
 import { readFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { execFileSync } from "node:child_process"
 import { createDecipheriv } from "node:crypto"
 
 /** 客户端数据目录（Electron 的 `app.getPath('userData')`）。 */
 export function desktopDataDir(appDataDirName) {
-  const appData = process.env.APPDATA || join(homedir(), "AppData", "Roaming")
+  const appData = process.env.APPDATA || join(homeDir(), "AppData", "Roaming")
   return join(appData, String(appDataDirName))
 }
 

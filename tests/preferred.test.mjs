@@ -13,7 +13,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 // 隔离 HOME：默认 configDir 会拼到 ~/.config/magpie，不能碰真实目录
@@ -324,7 +324,7 @@ test("readPreferredUid：显式 loginsFile / authFile 优先于 configDir 拼出
 })
 
 test("readPreferredUid：默认 configDir = ~/.config/magpie（HOME 已重定向到沙箱）", () => {
-  const cfg = join(homedir(), ".config", "magpie")
+  const cfg = join(sandbox, ".config", "magpie")
   mkdirSync(cfg, { recursive: true })
   writeFileSync(join(cfg, "logins.json"), JSON.stringify([row({ home: "home#default", first: true, order: 1 })]))
   writeFileSync(join(cfg, "plugin-auth.json"), JSON.stringify({ "home#default": authEntry({ accountId: "默认账号" }) }))

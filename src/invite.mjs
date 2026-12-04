@@ -31,7 +31,7 @@
 // 就在登录成功时把拿到的码写回策略（滚动）；查不到就只能靠用户首次填一次。
 // ⇒ 两种都支持：`policy.source` 记 'used'（滚动来的）/ 'chosen'（手填的）。
 
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { join } from "node:path"
 
 import { BASE } from "./context.mjs"
@@ -40,7 +40,7 @@ import { assertTrustedUrl, trustedUrlOf, UntrustedUrlError } from "./origin.mjs"
 import { readJson, writeJson } from "./store.mjs"
 
 function cacheDir() {
-  return join(homedir(), ".cache", "magpie")
+  return join(homeDir(), ".cache", "magpie")
 }
 
 /**

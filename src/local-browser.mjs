@@ -19,7 +19,7 @@
 // ⚠ 字段名 `authorization` / `organizationCode` 只是本模板的示例；其它厂商换成自己的
 //    localStorage key 即可（改 `credsNear` 里那两个正则）。
 
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -29,7 +29,7 @@ const WINDOW = 2000
 
 /** 各平台的浏览器 User Data 根目录；不存在就跳过 */
 function roots() {
-  const h = homedir()
+  const h = homeDir()
   if (process.platform === "win32") {
     const local = process.env.LOCALAPPDATA || join(h, "AppData", "Local")
     const roaming = process.env.APPDATA || join(h, "AppData", "Roaming")

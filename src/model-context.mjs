@@ -11,11 +11,11 @@
 // 没给 fallback 就返回 undefined。把「不知道」如实说出来，比编一个数字安全。
 
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { join } from "node:path"
 
 export const DEFAULT_CACHE_MS = 10 * 60_000
-export const DEFAULT_LIBRARY_PATH = join(homedir(), ".cache", "magpie", "models.json")
+export const DEFAULT_LIBRARY_PATH = join(homeDir(), ".cache", "magpie", "models.json")
 
 function buildIndex(node, state) {
   if (Array.isArray(node)) {

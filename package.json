@@ -1,6 +1,6 @@
 {
   "name": "meoo-auth",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Meoo (秒悟) provider plugin for magpie / OpenCode: device-flow sign-in, points balance, daily login credits (check-in) and an OpenAI-compatible gateway proxy.",
   "type": "module",
   "main": "./index.mjs",
@@ -61,7 +61,8 @@
     "name": "秒悟 Meoo"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test tests/*.test.mjs",
+    "export:community": "node scripts/export-community.mjs",
     "check": "node scripts/check.mjs",
     "check:errors": "node scripts/check-error-codes.mjs .",
     "check:ua": "node scripts/check-ua.mjs .",

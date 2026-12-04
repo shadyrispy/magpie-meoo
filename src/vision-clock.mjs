@@ -20,7 +20,7 @@
 //   「从后往前找最后一个合法数字」，找不到就算这次不可信。
 
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { homeDir } from "./home.mjs"
 import { join } from "node:path"
 
 /** 两个判官分歧超过这个值（钟点）就认为「有人把方向看反了」 */
@@ -47,7 +47,7 @@ export function clockSpread(a, b) {
 
 /** magpie 的配置目录；Windows 上是 ~/.config/magpie，和别的系统一致 */
 export function magpieConfigDir() {
-  return join(homedir(), ".config", "magpie")
+  return join(homeDir(), ".config", "magpie")
 }
 
 /**
