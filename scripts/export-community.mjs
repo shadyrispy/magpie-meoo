@@ -5,32 +5,68 @@
 //   node scripts/export-community.mjs          # 刷新 community/packages/meoo 与 registry 条目
 //   node scripts/export-community.mjs --check  # 只校验快照是否过期（CI / 单测用）
 //
-// 生成物是完整的包：index.mjs、opencode.mjs、opencode2.mjs、src/、tests/、
-// README、LICENSE、THIRD_PARTY_NOTICES 与社区形态的 package.json。
-// tests/app-icon 与 tests/check-ua 依赖本仓库的 scripts/，不进社区包。
+// 文件白名单按**运行时可达**计算（opencode.mjs → index.mjs 的静态 + 动态 import），
+// 不再整目录复制 src/：
+//   · 社区包里没有 tempmail-client / invite / invite-source / rotation-captcha 等
+//     未使用的脚手架模块（上游审查明确拒绝随包发布）；
+//   · src/web-cookie.mjs（本机浏览器 Cookie 扫描）不进社区包；签到找回入口
+//     src/checkin-cookie.mjs 在社区包里写成返回 null 的 stub。
+// tests/ 同样只带与这些模块相关、且不依赖本仓库 scripts/ 的文件。
 
 import { createHash } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, relative } from "node:path"
+import { dirname, join, normalize, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
 const SNAPSHOT = join(ROOT, "community", "packages", "meoo")
 const REGISTRY_FILE = join(ROOT, "community", "registry-entry.json")
 const README_SOURCE = join(ROOT, "community", "README.md")
+const NOTICE_SOURCE = join(ROOT, "community", "THIRD_PARTY_NOTICES.md")
 const VERSION_FILE = join(ROOT, "community", "version.txt")
 
 export const COMMUNITY_NAME = "@magpie-community/opencode-meoo-auth"
-export const COMMUNITY_VERSION_SOURCE = "community/version.txt"
-export const MEoo_ICON =
+export const MEOO_ICON =
   "https://gw.alicdn.com/imgextra/i4/O1CN01MxUXzS1xYRjMwA2la_!!6000000006455-2-tps-184-184.png"
 // 与社区 scripts/opencode2.mjs 逐字节一致；上游变更时先同步文件再改这里。
 export const EXPECTED_OPENCODE2_SHA256 =
   "e2cd50b76efa234e5176523ad191d222ad92ef98acbf7f7add7261f5d4794459"
 
+// 社区包明确不带的模块：本机浏览器 Cookie 扫描。签到找回入口改用 stub。
+export const COMMUNITY_OMITTED = new Set(["src/web-cookie.mjs"])
+
+const CHECKIN_COOKIE_STUB = `// Community build: no local browser cookie scan.
+// The web cookie comes from the browser sign-in or a pasted Cookie header.
+export async function recoverCheckinCookie() {
+  return null
+}
+`
+
 const EXCLUDED_TESTS = new Set(["app-icon.test.mjs", "check-ua.test.mjs", "community-package.test.mjs"])
-const RUNTIME_FILES = ["index.mjs", "opencode.mjs", "opencode2.mjs"]
+
+/** 入口可达的源码模块（相对仓库根），含动态 import。 */
+export function reachableModules(entries = ["opencode.mjs"], { omit = new Set() } = {}) {
+  const seen = new Set()
+  const stack = [...entries]
+  const resolve = (from, spec) => {
+    let p = normalize(join(dirname(from), spec))
+    if (!p.endsWith(".mjs")) p += ".mjs"
+    return p
+  }
+  while (stack.length) {
+    const file = stack.pop()
+    if (seen.has(file) || omit.has(file) || !existsSync(join(ROOT, file))) continue
+    seen.add(file)
+    const src = readFileSync(join(ROOT, file), "utf8")
+    for (const m of src.matchAll(/(?:from\s+|import\(\s*)["'](\.[^"']+)["']/g)) stack.push(resolve(file, m[1]))
+  }
+  return [...seen].sort()
+}
+
+export function communityModules() {
+  return reachableModules(["opencode.mjs"], { omit: COMMUNITY_OMITTED })
+}
 
 export function communityManifest(pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")), version) {
   return {
@@ -41,7 +77,7 @@ export function communityManifest(pkg = JSON.parse(readFileSync(join(ROOT, "pack
     type: "module",
     main: "./opencode.mjs",
     exports: { ".": "./opencode2.mjs" },
-    files: [...RUNTIME_FILES, "src/", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
+    files: ["index.mjs", "opencode.mjs", "opencode2.mjs", "src/", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"],
     keywords: ["magpie", "magpie-plugin", "opencode", "opencode-plugin", "meoo", "秒悟"],
     license: "MIT",
     repository: {
@@ -61,35 +97,92 @@ export function registryEntry() {
   return {
     package: COMMUNITY_NAME,
     name: "秒悟 Meoo",
-    icon: MEoo_ICON,
+    icon: MEOO_ICON,
     providers: ["meoo"],
     community: true,
     summary: {
-      en: "Unofficial Meoo (秒悟, meoo.com) provider: sign in with a Meoo account and use the models behind its OpenAI-compatible gateway. Points are shown per grant, the daily login check-in recovers the web cookie read-only from local browsers (matched by user id), and request bodies are kept under the gateway's 1 MiB limit. Browser sign-in is magpie-only.",
-      zh: "非官方秒悟 Meoo（meoo.com）插件：用 Meoo 账号登录，调用其 OpenAI 兼容网关上的模型。积分按批次分窗展示，每日登录积分只读找回本机浏览器的网页 Cookie（按 user_id 严格匹配），请求体压在网关 1 MiB 上限内；浏览器登录仅在 magpie 提供。",
+      en: "Unofficial Meoo (秒悟, meoo.com) provider: sign in to your own Meoo account and use the models behind its OpenAI-compatible gateway, with only that account's own allowance. Points are shown per grant, the daily login check-in uses the web cookie from browser sign-in or a pasted Cookie header, and chat bodies are kept under the gateway's 1 MiB limit (requests below it are untouched). Browser sign-in is magpie-only.",
+      zh: "非官方秒悟 Meoo（meoo.com）插件：用自己的 Meoo 账号登录，只使用该账号自身的额度，调用其 OpenAI 兼容网关上的模型。积分按批次分窗展示，每日登录积分使用浏览器登录或手动粘贴得到的网页 Cookie，请求体压在网关 1 MiB 上限内（未超限的请求原样发送）；浏览器登录仅在 magpie 提供。",
     },
   }
 }
 
-function copyRuntime(outDir) {
+/** 测试白名单：只带不依赖本仓库 scripts/、且依赖的 src 模块都在社区包里的测试。 */
+export function communityTests(modules = communityModules()) {
+  const shipped = new Set(modules)
+  const out = []
+  for (const file of readdirSync(join(ROOT, "tests")).sort()) {
+    if (!file.endsWith(".test.mjs") || EXCLUDED_TESTS.has(file)) continue
+    const src = readFileSync(join(ROOT, "tests", file), "utf8")
+    const imports = [...src.matchAll(/(?:from\s+|import\(\s*)["'](\.[^"']+)["']/g)].map((m) => m[1])
+    let ok = true
+    for (const spec of imports) {
+      if (spec.includes("/scripts/") || spec.startsWith("../scripts/")) {
+        ok = false
+        break
+      }
+      if (!spec.startsWith("../src/")) continue
+      const p = normalize(join("tests", spec))
+      if (!shipped.has(p)) {
+        ok = false
+        break
+      }
+    }
+    if (ok) out.push(file)
+  }
+  return out
+}
+
+/** 校验输出里没有对未随包模块的引用。 */
+export function danglingImports(outDir, modules = communityModules()) {
+  const shipped = new Set(modules.map((m) => relative(join(ROOT), join(ROOT, m))))
+  const problems = []
+  const scan = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name)
+      if (statSync(full).isDirectory()) {
+        scan(full)
+        continue
+      }
+      if (!name.endsWith(".mjs")) continue
+      const rel = relative(outDir, full)
+      if (!shipped.has(rel) && rel !== "opencode.mjs" && rel !== "opencode2.mjs") continue
+      const src = readFileSync(full, "utf8")
+      for (const m of src.matchAll(/(?:from\s+|import\(\s*)["'](\.[^"']+)["']/g)) {
+        let p = normalize(join(dirname(rel), m[1]))
+        if (!p.endsWith(".mjs")) p += ".mjs"
+        if (p.startsWith("src/") && !shipped.has(p) && !existsSync(join(outDir, p))) {
+          problems.push(`${rel} imports ${p}, which is not in the package`)
+        }
+      }
+    }
+  }
+  scan(outDir)
+  return problems
+}
+
+function copyRuntime(outDir, modules = communityModules()) {
   mkdirSync(outDir, { recursive: true })
-  for (const file of RUNTIME_FILES) cpSync(join(ROOT, file), join(outDir, file))
+  for (const file of ["index.mjs", "opencode.mjs", "opencode2.mjs"]) cpSync(join(ROOT, file), join(outDir, file))
   cpSync(join(ROOT, "LICENSE"), join(outDir, "LICENSE"))
-  cpSync(join(ROOT, "NOTICE.md"), join(outDir, "THIRD_PARTY_NOTICES.md"))
-  cpSync(join(ROOT, "src"), join(outDir, "src"), { recursive: true })
+  cpSync(NOTICE_SOURCE, join(outDir, "THIRD_PARTY_NOTICES.md"))
   cpSync(README_SOURCE, join(outDir, "README.md"))
+
+  mkdirSync(join(outDir, "src"), { recursive: true })
+  for (const file of modules.filter((m) => m.startsWith("src/"))) {
+    cpSync(join(ROOT, file), join(outDir, file))
+  }
+  writeFileSync(join(outDir, "src", "checkin-cookie.mjs"), CHECKIN_COOKIE_STUB)
 
   const testsDir = join(outDir, "tests")
   mkdirSync(testsDir, { recursive: true })
-  for (const file of readdirSync(join(ROOT, "tests")).sort()) {
-    if (!file.endsWith(".test.mjs") || EXCLUDED_TESTS.has(file)) continue
-    cpSync(join(ROOT, "tests", file), join(testsDir, file))
-  }
+  for (const file of communityTests(modules)) cpSync(join(ROOT, "tests", file), join(testsDir, file))
 }
 
 export function buildCommunityPackage(outDir, version = readFileSync(VERSION_FILE, "utf8").trim()) {
   rmSync(outDir, { recursive: true, force: true })
-  copyRuntime(outDir)
+  const modules = communityModules()
+  copyRuntime(outDir, modules)
   writeFileSync(join(outDir, "package.json"), JSON.stringify(communityManifest(undefined, version), null, 2) + "\n")
   return outDir
 }
@@ -128,13 +221,14 @@ function validate(outDir, version) {
       `opencode2.mjs 与社区 scripts/opencode2.mjs 不一致（${hash}）。先同步上游文件，再更新 EXPECTED_OPENCODE2_SHA256。`,
     )
   }
-  for (const file of RUNTIME_FILES) {
-    if (!existsSync(join(outDir, file))) problems.push(`缺 ${file}`)
-  }
   for (const entry of communityManifest(undefined, version).files) {
     const path = join(outDir, entry.replace(/\/$/, ""))
     if (!existsSync(path)) problems.push(`files 里的 ${entry} 不存在`)
   }
+  for (const omitted of COMMUNITY_OMITTED) {
+    if (existsSync(join(outDir, omitted))) problems.push(`社区包不应包含 ${omitted}`)
+  }
+  problems.push(...danglingImports(outDir))
   return problems
 }
 
@@ -161,7 +255,7 @@ function main() {
       console.error(problems.map((p) => `✗ ${p}`).join("\n"))
       process.exit(1)
     }
-    console.log("✓ 社区包快照与 registry 条目是最新的")
+    console.log("✓ 社区包快照与 registry 条目是最新的（只含运行时可达模块）")
     return
   }
 
@@ -172,7 +266,7 @@ function main() {
     console.error(problems.map((p) => `✗ ${p}`).join("\n"))
     process.exit(1)
   }
-  console.log(`✓ 已生成 community/packages/meoo（v${version}）与 community/registry-entry.json`)
+  console.log(`✓ 已生成 community/packages/meoo（v${version}，${communityModules().length} 个模块、${communityTests().length} 个测试）`)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main()

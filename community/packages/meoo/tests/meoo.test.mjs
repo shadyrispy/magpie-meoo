@@ -242,7 +242,7 @@ test("pointGrants：按来源批次解析剩余量与过期点（每日积分 7 
           grantDetails: [{ remainingAmount: 5000, expiresDate: "2026-12-15T00:00:00" }] },
         { sourceType: "DAILY_LOGIN", sourceTypeName: "登录赠送积分", totalRemainingAmount: 1967,
           grantDetails: [{ remainingAmount: 1967, expiresDate: "2026-11-21T23:59:59" }] },
-        { sourceType: "INVITE_REWARD", sourceTypeName: "邀请奖励积分", totalRemainingAmount: 0,
+        { sourceType: "GIFT_REWARD", sourceTypeName: "活动奖励积分", totalRemainingAmount: 0,
           grantDetails: [{ remainingAmount: 0, expiresDate: "2026-12-15T23:59:59" }] },
       ] } },
     })],
@@ -305,7 +305,7 @@ test("pointGrants：时区无关（无 zone 的北京时间串按 +08:00 解析�
       data: { userPointInfo: { activeGrants: [
         { sourceType: "SUBSCRIPTION", sourceTypeName: "订阅赠送积分",
           grantDetails: [{ remainingAmount: 5000, expiresDate: "2026-12-15T00:00:00" }] },
-        { sourceType: "INVITE_REWARD", sourceTypeName: "邀请奖励积分",
+        { sourceType: "GIFT_REWARD", sourceTypeName: "活动奖励积分",
           grantDetails: [{ remainingAmount: 100, expiresDate: "2026-12-15T23:59:59.000" }] },
         { sourceType: "DAILY_LOGIN", sourceTypeName: "登录赠送积分",
           grantDetails: [{ remainingAmount: 200, expiresDate: "2026-11-22T08:00:00Z" }] },

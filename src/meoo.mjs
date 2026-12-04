@@ -125,6 +125,7 @@ function bearer(ak, extra = {}) {
 export async function identity(ak, { cookie = "" } = {}, fetchImpl = fetch) {
   const res = await fetchImpl(`${ORIGIN}/open/v1/cli-compat/account/identity`, {
     headers: cookie ? { ...bearer(ak), Cookie: cookie } : bearer(ak),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   const body = await readJson(res);
@@ -162,10 +163,10 @@ function cnIso(value) {
 }
 
 // 积分批次明细（网页 Cookie）：`GET /api/mc/entitlement/get` 的
-// userPointInfo.activeGrants 按来源分类（SUBSCRIPTION / DAILY_LOGIN /
-// INVITE_REWARD…），每类下 grantDetails[] 给剩余量与 expiresDate。
+// userPointInfo.activeGrants 按来源分类（SUBSCRIPTION / DAILY_LOGIN 等），
+// 每类下 grantDetails[] 给剩余量与 expiresDate。
 // 实测（2026-11-15）：每日登录积分有效期 **7 天**（不是当天作废），
-// 订阅/邀请奖励跟随周期（当前周期结束日过期）。
+// 订阅奖励跟随周期（当前周期结束日过期）。
 //
 // 窗口名要把期限说清楚：上游 sourceTypeName 只有「登录赠送积分 / 订阅赠送积分」，
 // 单看名字分不出哪笔快过期。这里按来源改成带期限的短标签，其它来源保留上游名。
@@ -182,6 +183,7 @@ export async function pointGrants(cookie, fetchImpl = fetch) {
       Accept: "application/json",
       "User-Agent": UA,
     },
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (res.status === 401 || res.status === 403) throw expired();

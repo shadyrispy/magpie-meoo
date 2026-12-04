@@ -1,6 +1,6 @@
 # 秒悟 Meoo — magpie 插件
 
-Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备授权登录、积分余额、**每日登录积分（签到）**与 OpenAI 兼容反代。
+Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备授权登录、积分余额、**每日登录积分（签到）**与 OpenAI 兼容网关调用。
 
 ## 功能
 
@@ -8,7 +8,7 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 - 📊 **积分余额（auth.usage）**：`GET /open/v1/cli-compat/account/points`，钱包型余额（积分无窗口上限）。
 - 🎁 **每日登录积分（auth.checkin）**：`GET /api/mc/entitlement/init`，官方网页侧的每日积分；没有 Cookie 时先只读地扫本机浏览器，按 uid 严格找回会话。
 - 🧠 **模型目录（provider.models）**：有项目 AK 时实时拉 `api.meoo.host` 网关目录；否则用内置兜底表。
-- ⚡ **OpenAI 兼容反代（auth.loader）**：项目 AK 直连 `api.meoo.host/meoo-ai/compatible-mode/v1`。
+- ⚡ **OpenAI 兼容网关（auth.loader）**：项目 AK 直连 `api.meoo.host/meoo-ai/compatible-mode/v1`。
 - 📦 **1 MiB 请求体自动瘦身**：网关对单请求体硬限 1 MiB；超过时按字节预算逐级裁剪历史（图片 → 超长文本 → 最旧对话，tools 与最后一条始终保留），遇 413 再压一半重试一次。
 - 🎚️ **思考档位（variants）**：reasoning 模型提供 `low / medium / high` 三档（会话 UI 的 快速 / 适中 / 极致），对应请求体的 `reasoning_effort`。
 
@@ -61,6 +61,7 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 - 只用**设备授权**的账号：触发签到时会先只读地扫本机浏览器的 Cookie 库，**严格校验 `user_id === 当前账号 uid`** 后才采用；找不到就如实报「无网页 Cookie」，**不假装成功**，并提示补一次 Cookie。
 - 找回的会话会写回 magpie 的账号快照（`access` 里的 `cookie` 字段），下次直接复用。
 - 自动找回的边界：只读（Cookie 库先复制到临时目录）、只认 `user_id === uid` 的会话、Windows Chrome 127+ 的 App-Bound（v20）解不开就跳过。macOS 首次读取 Chrome 的 Safe Storage 可能弹一次钥匙串授权，选「始终允许」后不再询问；不想让插件读浏览器库可设 `MEOO_COOKIE_AUTOLOAD=0`（仍可手动粘贴 Cookie）。
+- **社区包不含本机浏览器扫描**（上游审查要求）：社区版的签到只用浏览器登录或手动粘贴得到的 Cookie，`src/checkin-cookie.mjs` 在导出时替换为返回 null 的 stub。
 - Cookie 失效（401 / 重定向登录页）→ 会再找回一次；仍失败才报错。项目 AK 不受影响，模型照常可调。
 
 ## 网关限制与思考档位
@@ -73,7 +74,7 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 | 凭证 | 用途 | 来源 |
 |---|---|---|
 | 个人 AK（`meoo_ak_…`） | 身份、积分查询 | 设备授权签发 |
-| 项目 AK（`meoo_project_…`） | **调模型**（进反代） | 控制台 / meoo-cli 开通项目 |
+| 项目 AK（`meoo_project_…`） | **调模型**（经插件转发） | 控制台 / meoo-cli 开通项目 |
 | 网页 Cookie | **每日积分（签到）** | 浏览器手动复制 |
 
 ## 安装

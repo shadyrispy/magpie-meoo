@@ -4,16 +4,20 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { MeooAuthPlugin } from "../index.mjs"
 import {
   COMMUNITY_NAME,
+  COMMUNITY_OMITTED,
   EXPECTED_OPENCODE2_SHA256,
   buildRegistryEntry,
   communityManifest,
+  communityModules,
+  communityTests,
+  danglingImports,
 } from "../scripts/export-community.mjs"
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
@@ -78,4 +82,60 @@ test("社区包带 README / LICENSE / THIRD_PARTY_NOTICES，且不含脚手架�
   assert.ok(!existsSync(join(SNAPSHOT, "tests", "app-icon.test.mjs")))
   assert.ok(!existsSync(join(SNAPSHOT, "tests", "check-ua.test.mjs")))
   assert.ok(existsSync(join(SNAPSHOT, "tests", "meoo.test.mjs")))
+})
+test("社区包只含运行时可达模块，不含被上游拒绝的脚手架", () => {
+  for (const bad of [
+    "src/tempmail-client.mjs",
+    "src/invite.mjs",
+    "src/invite-source.mjs",
+    "src/rotation-captcha.mjs",
+    "src/web-cookie.mjs",
+  ]) {
+    assert.equal(existsSync(join(SNAPSHOT, bad)), false, `${bad} 不能随社区包发布`)
+  }
+  assert.equal(COMMUNITY_OMITTED.has("src/web-cookie.mjs"), true)
+
+  const stub = readFileSync(join(SNAPSHOT, "src", "checkin-cookie.mjs"), "utf8")
+  assert.match(stub, /return null/)
+  assert.doesNotMatch(stub, /web-cookie/)
+
+  const readme = readFileSync(join(SNAPSHOT, "README.md"), "utf8")
+  assert.match(readme, /read local browser cookie stores/)
+  assert.match(readme, /never creates accounts, farms invitation rewards, or solves CAPTCHAs/)
+})
+
+test("社区包的每个源码文件都在运行时可达集合里", () => {
+  const shipped = new Set(communityModules())
+  const files = [
+    "index.mjs",
+    "opencode.mjs",
+    "opencode2.mjs",
+    ...readdirSync(join(SNAPSHOT, "src")).map((f) => `src/${f}`),
+  ]
+  for (const file of files) {
+    if (file === "opencode2.mjs") continue // 2.x 入口，不被 1.x 入口引用
+    assert.ok(shipped.has(file), `${file} 不在可达集合里`)
+  }
+  // 反向：不在可达集合里的模块不能出现在包里（没有死代码）。
+  const shippedSrc = communityModules().filter((f) => f.startsWith("src/")).map((f) => f.slice(4)).sort()
+  assert.deepEqual(readdirSync(join(SNAPSHOT, "src")).sort(), shippedSrc)
+})
+
+test("社区包测试白名单不含被移除模块的测试", () => {
+  const tests = communityTests()
+  for (const bad of [
+    "web-cookie.test.mjs",
+    "invite-source.test.mjs",
+    "invite-and-name.test.mjs",
+    "invite-protocol.test.mjs",
+    "rotation-captcha.test.mjs",
+    "checkin.test.mjs",
+  ]) {
+    assert.ok(!tests.includes(bad), `${bad} 不能进社区包`)
+  }
+  assert.ok(tests.includes("meoo.test.mjs"))
+})
+
+test("社区包没有指向未随包模块的 import", () => {
+  assert.deepEqual(danglingImports(SNAPSHOT), [])
 })

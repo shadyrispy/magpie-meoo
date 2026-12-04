@@ -3,6 +3,12 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.3 — 2026-12-05
+
+- 按 magpie 作者审查意见清理社区包：导出只带运行时可达模块，移除 tempmail / invite / invite-source / rotation-captcha 等未使用脚手架（此前随 `src/` 整目录发布，被判定为账号自动化/邀请刷量/验证码绕过）
+- 社区包不含本机浏览器 Cookie 扫描：`checkin-cookie.mjs` 在导出时替换为返回 null 的 stub，签到只用浏览器登录或手动粘贴的 Cookie；README 与 THIRD_PARTY_NOTICES 明确不建号、不刷邀请、不解验证码
+- 社区包版本 0.1.0（本地 0.2.3）
+
 ## 0.2.2 — 2026-12-04
 
 - 社区包就绪：新增 `opencode.mjs`（OpenCode 1.x 入口）与 `opencode2.mjs`（OpenCode 2.x 适配层），`npm run export:community` 生成 `magpie-community/plugins` 的 `packages/meoo` 快照
@@ -38,4 +44,4 @@
 - Cookie 登录自动创建个人 AK（全量 scopes）并开通项目拿项目 AK（复用已有项目优先，云额度满时只读回退）
 - 每日登录积分（签到）：`entitlement/init`；无 Cookie 的账号如实报不可用，不假装成功
 - 积分余额（钱包型窗口）与实时模型目录（网关 `models`，兜底静态表带费率/上下文/多模态/工具调用标注）
-- OpenAI 兼容反代：项目 AK 直连模型网关，工具调用透传（qwen3.8-flash 实测）
+- OpenAI 兼容网关调用：项目 AK 直连模型网关，工具调用透传（qwen3.8-flash 实测）
