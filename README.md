@@ -19,6 +19,8 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 3. **设备授权**：官方 CLI 的 `meoo.com/cli/login` 通道；注意这条通道**拿不到网页 Cookie**，签不了到。签到触发时会先尝试从本机浏览器（Chrome / Edge / Brave / Chromium / Vivaldi / Firefox）**只读**找回属于这个账号的 meoo.com 会话；找不到再按方式 1/2 补。
 4. **粘贴个人 AK**：只有 `meoo_ak_…` 时用；不能签到，项目 AK 需另行补充。
 
+浏览器/Cookie 登录会创建一个 13 scopes 的个人 AK（含 `project.write` / `cloud.write`），没有可用项目时还会开通项目与云环境。
+
 宿主差异：方式 1 只在 **magpie** 暴露。OpenCode 不显示它（2.x 适配层会先用系统浏览器打开授权页，callback 再开 Chromium 会双窗口），请用方式 2/3/4；OpenCode 2.x 也不会调用 `usage` / `checkin`，模型转发不受影响。
 
 ## 模型与费率（官方 pricing.md，每 1k tokens 扣积分）

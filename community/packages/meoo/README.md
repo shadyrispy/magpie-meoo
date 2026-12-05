@@ -32,6 +32,8 @@ then `opencode auth login`.
 
 The browser method is the shortest path: it returns the identity, the personal AK, the project AK and the web cookie in one step, so the daily check-in works immediately.
 
+**What sign-in creates on the account:** the personal AK is requested with 13 scopes — `cli.compat`, `project.read`, `project.write`, `cloud.read`, `cloud.write`, `cloud.credentials.read`, `cloud.database.read`, `cloud.function.read`, `credit.read`, `entitlement.read`, `user.read`, `release.read`, `source.read`. If the account has no usable project, the plugin also creates a project and its cloud environment. The personal AK, project AK, project id and web cookie are stored in the host's account record; nothing is written elsewhere.
+
 ## Check-in (daily login points)
 
 Meoo's daily points are a **web-side** reward: they are claimed with the web cookie, which the device flow cannot produce.

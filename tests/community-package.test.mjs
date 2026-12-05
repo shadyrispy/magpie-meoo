@@ -94,10 +94,14 @@ test("社区包只含运行时可达模块，不含被上游拒绝的脚手架",
     assert.equal(existsSync(join(SNAPSHOT, bad)), false, `${bad} 不能随社区包发布`)
   }
   assert.equal(COMMUNITY_OMITTED.has("src/web-cookie.mjs"), true)
+  assert.equal(COMMUNITY_OMITTED.has("src/checkin-cookie.mjs"), true)
+  assert.equal(existsSync(join(SNAPSHOT, "src", "checkin-cookie.mjs")), false)
 
-  const stub = readFileSync(join(SNAPSHOT, "src", "checkin-cookie.mjs"), "utf8")
-  assert.match(stub, /return null/)
-  assert.doesNotMatch(stub, /web-cookie/)
+  const index = readFileSync(join(SNAPSHOT, "index.mjs"), "utf8")
+  assert.doesNotMatch(index, /recoverCheckinCookie/)
+  assert.doesNotMatch(index, /community-drop/)
+  assert.doesNotMatch(index, /web-cookie/)
+  assert.match(index, /async checkin\(/)
 
   const readme = readFileSync(join(SNAPSHOT, "README.md"), "utf8")
   assert.match(readme, /read local browser cookie stores/)
