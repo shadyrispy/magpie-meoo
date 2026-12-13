@@ -33,6 +33,8 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 
 可用项目 = 本人创建 + 云服务已开通（`service_access.enabled === true`）+ `ak_status === "active"` + 有 `url_id`。未设置 `MEOO_PROJECT_ID` 时按上述顺序逐个读 `GET /projects/<url_id>/cloud/environment`，第一个能拿到 `meooProjectApiKey` 的胜出；某个候选读失败就继续下一个。只有**没有任何可用项目**时才会建新项目并开通云服务（云额度满时退回只读复用，不删除/改动远端项目）。
 
+`MEOO_PROJECT_ID` 只在账号**还没有**项目 AK 时生效：`ensureProjectAk` 发现快照里已有 `projectAk` 会直接返回；之后再设置该变量不会改变已存项目，需要重新登录（或清掉账号里的项目 AK）才会重新选择。设置后如果选不到可用项目或读不到项目 AK，**登录会直接失败并显示该错误**（不会静默换项目、也不会只带个人 AK 登录）；模型目录也不会回退静态表，而是把同一个错误交给用户。
+
 宿主差异：方式 1 只在 **magpie** 暴露。OpenCode 不显示它（2.x 适配层会先用系统浏览器打开授权页，callback 再开 Chromium 会双窗口），请用方式 2/3/4；OpenCode 2.x 也不会调用 `usage` / `checkin`，模型转发不受影响。
 
 ## 模型与费率（官方 pricing.md，每 1k tokens 扣积分）
