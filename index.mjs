@@ -57,9 +57,7 @@ import { createUsageCache } from "./src/usage-cache.mjs"
 import { rewriteRefusal } from "./src/status.mjs"
 import { uidOf } from "./src/credential.mjs"
 import { MAX_BODY_BYTES, isChatCompletionUrl, shrinkBodyText } from "./src/body-shrink.mjs"
-// #region community-drop
 import { recoverCheckinCookie } from "./src/checkin-cookie.mjs"
-// #endregion
 
 // ── 配置 ──────────────────────────────────────────────────────────────
 
@@ -856,14 +854,13 @@ async function doCheckin(auth, http = fetch, client = null) {
   const snap = snapshotOf(auth);
   if (!snap) throw expired();
 
+  // 没有 Cookie 时先尝试找回：本仓库版本会只读扫本机浏览器，社区包按上游审查
+  // 要求该入口为空实现（recoverCheckinCookie 返回 null）。只认 user_id === 当前 uid。
   let working = snap;
-  // #region community-drop
-  // 没有 Cookie 时先尝试找回（只认 user_id === 当前 uid；失败静默回退）。
   if (!working.cookie) {
     const got = await recoverWebCookie(working, http, client, auth);
     if (got) working = { ...working, cookie: got.cookie };
   }
-  // #endregion
 
   try {
     const r = await dailyLogin(working, http);
@@ -903,7 +900,6 @@ async function doCheckin(auth, http = fetch, client = null) {
   }
 }
 
-// #region community-drop
 /**
  * 从本机浏览器找回 web Cookie，并（可选）写回 magpie 的账号记录。
  * 找不到返回 null —— 不把「没找到」当成错误，签到会给出可操作的提示。
@@ -923,7 +919,6 @@ async function recoverWebCookie(snap, http, client, auth) {
     return null;
   }
 }
-// #endregion
 
 // ── 模型目录（项目 AK；没有就用静态表）──────────────────────────────
 

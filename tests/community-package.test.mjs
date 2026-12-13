@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url"
 
 import { MeooAuthPlugin } from "../index.mjs"
 import {
+  CHECKIN_COOKIE_STUB,
   COMMUNITY_NAME,
   COMMUNITY_OMITTED,
   EXPECTED_OPENCODE2_SHA256,
@@ -94,14 +95,19 @@ test("社区包只含运行时可达模块，不含被上游拒绝的脚手架",
     assert.equal(existsSync(join(SNAPSHOT, bad)), false, `${bad} 不能随社区包发布`)
   }
   assert.equal(COMMUNITY_OMITTED.has("src/web-cookie.mjs"), true)
-  assert.equal(COMMUNITY_OMITTED.has("src/checkin-cookie.mjs"), true)
-  assert.equal(existsSync(join(SNAPSHOT, "src", "checkin-cookie.mjs")), false)
+  assert.equal(COMMUNITY_OMITTED.has("src/checkin-cookie.mjs"), false)
+  assert.equal(existsSync(join(SNAPSHOT, "src", "checkin-cookie.mjs")), true)
+  assert.equal(existsSync(join(SNAPSHOT, "src", "web-cookie.mjs")), false)
 
   const index = readFileSync(join(SNAPSHOT, "index.mjs"), "utf8")
-  assert.doesNotMatch(index, /recoverCheckinCookie/)
+  assert.match(index, /recoverCheckinCookie/) // 入口保留，能力由 stub 关掉
   assert.doesNotMatch(index, /community-drop/)
   assert.doesNotMatch(index, /web-cookie/)
   assert.match(index, /async checkin\(/)
+
+  const checkinStub = readFileSync(join(SNAPSHOT, "src", "checkin-cookie.mjs"), "utf8")
+  assert.equal(checkinStub, CHECKIN_COOKIE_STUB)
+  assert.doesNotMatch(checkinStub, /web-cookie/)
 
   const readme = readFileSync(join(SNAPSHOT, "README.md"), "utf8")
   assert.match(readme, /read local browser cookie stores/)
