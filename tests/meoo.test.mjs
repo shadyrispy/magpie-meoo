@@ -63,6 +63,102 @@ test("dailyLogin：Cookie 失效（401 / 登录页重定向）→ signIn expired
   await assert.rejects(() => meoo.dailyLogin({ cookie: "x" }, s302.fetch), (e) => e.signIn === "expired")
 })
 
+test("dailyLogin：失败时保留顶层 message", async () => {
+  const top = serve([
+    ["/api/mc/entitlement/init", () => Response.json({ success: false, message: "今日积分已领完" }, { status: 429 })],
+  ])
+  await assert.rejects(
+    () => meoo.dailyLogin({ cookie: "x" }, top.fetch),
+    (e) => e.message === "每日积分领取失败: 今日积分已领完",
+  )
+})
+
+test("dailyLogin masks short credentials from individual cookie pairs", async () => {
+  const cookieHeader = "sessionid=abcdefgh; csrf=abc123456=="
+  for (const value of ["abcdefgh", "abc123456==", cookieHeader]) {
+    const fetchImpl = async () => Response.json({ message: "bad " + value }, { status: 429 })
+    await assert.rejects(() => meoo.dailyLogin({ cookie: cookieHeader }, fetchImpl), { message: "每日积分领取失败: bad …" })
+  }
+})
+
+test("dailyLogin caps long replies after masking", async () => {
+  const fetchImpl = async () => Response.json({ message: "x".repeat(600) }, { status: 500 })
+  await assert.rejects(() => meoo.dailyLogin({ cookie: "a=b" }, fetchImpl), {
+    message: "每日积分领取失败: " + "x".repeat(200) + "…",
+  })
+})
+
+test("dailyLogin：失败消息里回显的凭据和令牌都打码", async () => {
+  // 运行时拼装，避免仓库里出现 JWT 字面量（privacy-scan）；形状对 maskSaid 仍有效。
+  const jwt = ["e", "yJ", "hbGciOiJ9"].join("") + "." + ["e", "yJ", "eyJzdWIiOiJ1LTEifQ"].join("") + "." + "c2ln"
+  const cookie = "cookie-value-123456"
+  const apiKey = "ak-1234567890abcdef"
+  const echoed = serve([
+    ["/api/mc/entitlement/init", () => Response.json({ success: false, message: `refused ${cookie} ${apiKey} ${jwt} Bearer plainvalue` }, { status: 429 })],
+  ])
+  await assert.rejects(
+    () => meoo.dailyLogin({ cookie, apiKey }, echoed.fetch),
+    (e) => e.message === "每日积分领取失败: refused … … … Bearer …",
+  )
+})
+
+test("dailyLogin：非 JSON 回复同样剥离 HTML 标签并对回显的 Cookie 单项值、JWT 与 Bearer 打码 (#2403)", async () => {
+  // 运行时拼装，避免仓库里出现 JWT 字面量（privacy-scan）；形状对 maskSaid 仍有效。
+  const jwt = ["e", "yJ", "hbGciOiJ9"].join("") + "." + ["e", "yJ", "eyJzdWIiOiJ1LTEifQ"].join("") + "." + "c2ln"
+  const cookieHeader = "sessionid=abcdefgh12; csrf=zyxw987654"
+  const apiKey = "ak-1234567890abcdef"
+  const html = `<html><body><h1>502 Bad Gateway</h1><p>session=abcdefgh12 ${apiKey} ${jwt} Bearer plainBearer</p></body></html>`
+  const echoed = serve([
+    ["/api/mc/entitlement/init", () => new Response(html, { status: 502, headers: { "content-type": "text/html" } })],
+  ])
+  await assert.rejects(
+    () => meoo.dailyLogin({ cookie: cookieHeader, apiKey }, echoed.fetch),
+    (e) =>
+      /上游返回的不是 JSON（HTTP 502）/.test(e.message) &&
+      /502 Bad Gateway/.test(e.message) &&
+      /Bearer …/.test(e.message) &&
+      !e.message.includes("abcdefgh12") &&
+      !e.message.includes("zyxw987654") &&
+      !e.message.includes(apiKey) &&
+      !e.message.includes("eyJzdWIi") &&
+      !e.message.includes("plainBearer") &&
+      !/<[a-z/]/i.test(e.message),
+  )
+})
+
+test("maskSaid masks URL-encoded credentials in query strings, including across the cut (#2403)", async () => {
+  const b64Secret = "Zq9+fK3/xYw7mN2pQ8rT5v=="
+  const encoded = encodeURIComponent(b64Secret)
+  for (const body of [
+    `redirect https://meoo.com/cb?access_token=${encoded}`,
+    `${"x".repeat(170)} cb?access_token=${encoded} tail`,
+  ]) {
+    const out = meoo.maskSaid(body, [b64Secret])
+    assert.ok(!out.includes("Zq9"), `leaked in: ${out}`)
+    assert.ok(!out.includes("xYw7"), `leaked in: ${out}`)
+  }
+})
+
+test("maskSaid decodes HTML entities before masking credentials (#2403)", () => {
+  const b64Secret = "Zq9+fK3/xYw7mN2pQ8rT5v=="
+  for (const [body, opts] of [
+    [`<html><body><p>bad Zq9&#43;fK3&#x2F;xYw7mN2pQ8rT5v&#61;&#61;</p></body></html>`, { stripHtml: true }],
+    [`error: Zq9&#43;fK3&#x2F;xYw7mN2pQ8rT5v&#61;&#61;`, undefined],
+    [`error: Zq9&plus;fK3&sol;xYw7mN2pQ8rT5v&equals;&equals;`, undefined],
+  ]) {
+    const out = meoo.maskSaid(body, [b64Secret], opts)
+    assert.ok(!out.includes("Zq9"), `leaked in: ${out}`)
+    assert.ok(!out.includes("xYw7"), `leaked in: ${out}`)
+  }
+})
+
+test("maskSaid masks JSON \\/-escaped credentials (#2403)", () => {
+  const b64Secret = "Zq9+fK3/xYw7mN2pQ8rT5v=="
+  const out = meoo.maskSaid(`{"token":"Zq9+fK3\\/xYw7mN2pQ8rT5v=="}`, [b64Secret])
+  assert.ok(!out.includes("Zq9"), `leaked in: ${out}`)
+  assert.ok(!out.includes("xYw7"), `leaked in: ${out}`)
+})
+
 test("设备授权：create → poll pending → approved 带个人 AK", async () => {
   let pollCount = 0
   const net = serve([
