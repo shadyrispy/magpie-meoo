@@ -17,7 +17,23 @@ Meoo（秒悟）官方模型网关的 magpie / OpenCode 供应商插件：设备
 1. **浏览器登录（推荐）**：自动打开受控 Chromium 窗口，你在页面里正常登录 Meoo，Cookie 自动取回 —— 一步完成「身份 + 个人 AK + 项目 AK + 签到凭据」，之后无需任何粘贴。
 2. **粘贴网页 Cookie**：F12 复制 meoo.com 的整段 Cookie 粘进来，效果同上（自动开浏览器失败时的兜底）。
 3. **设备授权**：官方 CLI 的 `meoo.com/cli/login` 通道；注意这条通道**拿不到网页 Cookie**，签不了到。签到触发时会先尝试从本机浏览器（Chrome / Edge / Brave / Chromium / Vivaldi / Firefox）**只读**找回属于这个账号的 meoo.com 会话；找不到再按方式 1/2 补。
-4. **粘贴个人 AK**：只有 `meoo_ak_…` 时用；不能签到，项目 AK 需另行补充。
+4. **粘贴个人 AK**：只有 `meoo_ak_…` 时用；不能签到。登录时会自动复用已开通项目的项目 AK（个人 AK 需带 `project.read` / `cloud.read`）；没有可用项目就建项目并开通云服务。拿不到项目 AK 也不挡登录，首次拉模型目录时会再试一次。
+
+浏览器/Cookie 登录会创建一个 13 scopes 的个人 AK（含 `project.write` / `cloud.write`），没有可用项目时还会开通项目与云环境。
+
+### 项目选择（个人 AK 登录 / 懒开通）
+
+项目 AK 存在项目的云环境里。登录和首次拉模型目录时按下面的顺序选项目：
+
+1. `MEOO_PROJECT_ID=<项目 url_id>`：显式指定（也可以填项目 `id` 或 `name`）。若设置了但没有任何可用项目匹配，会**明确报错**，不会静默换别的项目；匹配到但该项目读不到 `meooProjectApiKey` 也会报错，不会回退到其它项目。
+2. 账号快照里上次选中的项目（`project`）。
+3. identity / API 返回的默认项目（只在上游确实返回了该字段时使用）。
+4. 名字像 AI 项目的（`/AI|模型|model|claude|会话/i`）。
+5. 第一个可用项目。
+
+可用项目 = 本人创建 + 云服务已开通（`service_access.enabled === true`）+ `ak_status === "active"` + 有 `url_id`。未设置 `MEOO_PROJECT_ID` 时按上述顺序逐个读 `GET /projects/<url_id>/cloud/environment`，第一个能拿到 `meooProjectApiKey` 的胜出；某个候选读失败就继续下一个。只有**没有任何可用项目**时才会建新项目并开通云服务（云额度满时退回只读复用，不删除/改动远端项目）。
+
+`MEOO_PROJECT_ID` 只在账号**还没有**项目 AK 时生效：`ensureProjectAk` 发现快照里已有 `projectAk` 会直接返回；之后再设置该变量不会改变已存项目，需要重新登录（或清掉账号里的项目 AK）才会重新选择。设置后如果选不到可用项目或读不到项目 AK，**登录会直接失败并显示该错误**（不会静默换项目、也不会只带个人 AK 登录）；模型目录也不会回退静态表，而是把同一个错误交给用户。
 
 宿主差异：方式 1 只在 **magpie** 暴露。OpenCode 不显示它（2.x 适配层会先用系统浏览器打开授权页，callback 再开 Chromium 会双窗口），请用方式 2/3/4；OpenCode 2.x 也不会调用 `usage` / `checkin`，模型转发不受影响。
 

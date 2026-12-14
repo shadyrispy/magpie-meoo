@@ -9,8 +9,9 @@
 // 不再整目录复制 src/：
 //   · 社区包里没有 tempmail-client / invite / invite-source / rotation-captcha 等
 //     未使用的脚手架模块（上游审查明确拒绝随包发布）；
-//   · src/web-cookie.mjs（本机浏览器 Cookie 扫描）不进社区包；签到找回入口
-//     src/checkin-cookie.mjs 在社区包里写成返回 null 的 stub。
+//   · src/web-cookie.mjs（本机浏览器 Cookie 扫描）不进社区包；入口
+//     src/checkin-cookie.mjs 仍随包发布，但导出时替换为空实现（return null 的 stub），
+//     所以 index.mjs 的 import / 调用 / recoverWebCookie 函数可以原样保留。
 // tests/ 同样只带与这些模块相关、且不依赖本仓库 scripts/ 的文件。
 
 import { createHash } from "node:crypto"
@@ -33,15 +34,37 @@ export const MEOO_ICON =
 export const EXPECTED_OPENCODE2_SHA256 =
   "e2cd50b76efa234e5176523ad191d222ad92ef98acbf7f7add7261f5d4794459"
 
-// 社区包明确不带的模块：本机浏览器 Cookie 扫描。签到找回入口改用 stub。
+// 社区包明确不带的模块：只有本机浏览器 Cookie 扫描本体。
+// 入口 src/checkin-cookie.mjs 仍随包发布，但内容替换成 stub（见 CHECKIN_COOKIE_STUB）。
 export const COMMUNITY_OMITTED = new Set(["src/web-cookie.mjs"])
 
-const CHECKIN_COOKIE_STUB = `// Community build: no local browser cookie scan.
+// 与上游 packages/meoo/src/checkin-cookie.mjs 逐字节一致。
+export const CHECKIN_COOKIE_STUB = `// Community build: no local browser cookie scan.
 // The web cookie comes from the browser sign-in or a pasted Cookie header.
 export async function recoverCheckinCookie() {
   return null
 }
 `
+
+/** 删除 `// #region community-drop` … `// #endregion` 之间的整段（含标记本身）。 */
+export function stripCommunityRegions(text) {
+  const out = []
+  let dropping = false
+  for (const line of String(text).split("\n")) {
+    const trimmed = line.trim()
+    if (!dropping && trimmed === "// #region community-drop") {
+      dropping = true
+      continue
+    }
+    if (dropping && trimmed === "// #endregion") {
+      dropping = false
+      continue
+    }
+    if (!dropping) out.push(line)
+  }
+  if (dropping) throw new Error("community-drop region 没有闭合")
+  return out.join("\n")
+}
 
 const EXCLUDED_TESTS = new Set(["app-icon.test.mjs", "check-ua.test.mjs", "community-package.test.mjs"])
 
@@ -163,13 +186,17 @@ export function danglingImports(outDir, modules = communityModules()) {
 
 function copyRuntime(outDir, modules = communityModules()) {
   mkdirSync(outDir, { recursive: true })
-  for (const file of ["index.mjs", "opencode.mjs", "opencode2.mjs"]) cpSync(join(ROOT, file), join(outDir, file))
+  // index.mjs 原样发布（入口里的 recoverCheckinCookie 保留）；签到找回的能力
+  // 由下面的 checkin-cookie stub 关掉，已发布包不出现 web-cookie 的名字。
+  writeFileSync(join(outDir, "index.mjs"), stripCommunityRegions(readFileSync(join(ROOT, "index.mjs"), "utf8")))
+  for (const file of ["opencode.mjs", "opencode2.mjs"]) cpSync(join(ROOT, file), join(outDir, file))
   cpSync(join(ROOT, "LICENSE"), join(outDir, "LICENSE"))
   cpSync(NOTICE_SOURCE, join(outDir, "THIRD_PARTY_NOTICES.md"))
   cpSync(README_SOURCE, join(outDir, "README.md"))
 
   mkdirSync(join(outDir, "src"), { recursive: true })
   for (const file of modules.filter((m) => m.startsWith("src/"))) {
+    if (file === "src/checkin-cookie.mjs") continue // 用 stub 替换，不复制本机扫描入口
     cpSync(join(ROOT, file), join(outDir, file))
   }
   writeFileSync(join(outDir, "src", "checkin-cookie.mjs"), CHECKIN_COOKIE_STUB)
@@ -228,6 +255,13 @@ function validate(outDir, version) {
   for (const omitted of COMMUNITY_OMITTED) {
     if (existsSync(join(outDir, omitted))) problems.push(`社区包不应包含 ${omitted}`)
   }
+  const indexText = readFileSync(join(outDir, "index.mjs"), "utf8")
+  for (const token of ["community-drop", "web-cookie"]) {
+    if (indexText.includes(token)) problems.push(`社区 index.mjs 不应出现 ${token}`)
+  }
+  const checkinStub = readFileSync(join(outDir, "src", "checkin-cookie.mjs"), "utf8")
+  if (checkinStub !== CHECKIN_COOKIE_STUB) problems.push("社区 checkin-cookie.mjs 不是预期 stub")
+  if (checkinStub.includes("web-cookie")) problems.push("社区 checkin-cookie.mjs 不应引用 web-cookie")
   problems.push(...danglingImports(outDir))
   return problems
 }

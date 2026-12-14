@@ -3,6 +3,21 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.2.5 — 2026-12-13
+
+- 个人 AK 登录时自动复用已开通项目的项目 AK（identity 的默认项目进入选择链）；拿不到不挡登录，首次拉模型目录再补
+- 项目选择链：`MEOO_PROJECT_ID` > 上次选中项目 > 账号默认项目 > 名字像 AI 项目 > 第一个可用项目；显式指定但无匹配或读不到项目 AK 时明确报错，不回退
+- `auth.rotating: true`：refresh token 按一次性轮换处理，配合 `refresh-lock` 串行化
+- 同步上游社区包 0.1.2：上游错误正文脱敏（`maskSaid` / `cookieSecrets`），`checkin-cookie.mjs` 改为随包 stub（`recoverCheckinCookie` 入口保留、返回 null），导出只排除 `web-cookie.mjs`
+- 社区包版本 0.1.3（本地快照，未发布）
+
+## 0.2.4 — 2026-12-05
+
+- 按 yetone 对社区包的 follow-up 清理：`index.mjs` 的签到 Cookie 找回 import / 调用 / 函数用 `community-drop` 标记包住，导出时整段删除（社区包不再有 `recoverCheckinCookie` 接缝或相关注释）
+- 社区 README 披露登录副作用：个人 AK 申请 13 个 scopes（含 `project.write` / `cloud.write`），没有可用项目时会开通项目与云环境
+- 修复 `shrinkChatBody` 第 3 步的孤儿 tool 结果：当 assistant 的 tool 结果延伸到末尾时停止丢弃，避免网关拒绝没有发起者的 tool 消息
+- 社区包版本 0.1.1（本地快照，未发布）
+
 ## 0.2.3 — 2026-12-05
 
 - 按 magpie 作者审查意见清理社区包：导出只带运行时可达模块，移除 tempmail / invite / invite-source / rotation-captcha 等未使用脚手架（此前随 `src/` 整目录发布，被判定为账号自动化/邀请刷量/验证码绕过）
