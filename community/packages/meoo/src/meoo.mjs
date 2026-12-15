@@ -386,9 +386,21 @@ const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const PROJECT_LIST_LIMIT = 10;
 const PREFERRED_PROJECT_NAME = /AI|模型|model|claude|会话/i;
+// 2026-12 实测：CLI 的 page 参数被上游忽略（page=1/2/3 返回同一页），
+// 只有 page_size 生效且上限 100。超过 100 个项目时必须用网页列表端点按
+// cursor 翻页；否则老项目永远落在窗口外，插件会以为「没有可用项目」而反复新建。
+const PROJECT_PAGE_SIZE = 100;
+const MAX_PROJECT_SCAN_PAGES = 50;
+const UNUSABLE_PROJECT_STATUS = /^(frozen|deleted|removed|disabled|banned)$/i;
+
+function projectStatusOf(project) {
+  return String(project?.status ?? "").trim();
+}
 
 // 本人名下可复用的项目：本人创建 + 云服务已开通（service_access.enabled）
 // + 项目 AK 处于 active + 有 url_id。过滤条件与历史行为一致。
+// 冻结项目（免费体验到期）不能拿来调模型 —— 环境接口会回 403「应用已被冻结」，
+// 所以这里直接排除，由调用方给出可操作的报错。
 export function usableProjects(list, userId) {
   const owner = String(userId || "");
   if (!owner) return [];
@@ -400,11 +412,45 @@ export function usableProjects(list, userId) {
     if (!urlId || seen.has(urlId)) continue;
     const access = p?.custom_conf?.service_access ?? {};
     if (String(p?.creator_user_id || "") !== owner) continue;
+    if (UNUSABLE_PROJECT_STATUS.test(projectStatusOf(p))) continue;
     if (access?.enabled !== true || String(access?.ak_status || "") !== "active") continue;
     seen.add(urlId);
     out.push({ urlId, id: String(p?.id || ""), name: String(p?.name || "") });
   }
   return out;
+}
+
+// 本人名下「云服务开通过、但项目已冻结」的项目 —— 这类项目是免费体验到期
+// 留下的，不能复用也不能靠新建绕过（实例额度还占着）。单独拎出来只为给出
+// 准确的报错，绝不改动远端状态。
+export function frozenProjects(list, userId) {
+  const owner = String(userId || "");
+  if (!owner) return [];
+  return (Array.isArray(list) ? list : [])
+    .filter((p) => {
+      const urlId = String(p?.url_id || "");
+      const access = p?.custom_conf?.service_access ?? {};
+      return (
+        urlId &&
+        String(p?.creator_user_id || "") === owner &&
+        projectStatusOf(p).toLowerCase() === "frozen" &&
+        (access?.enabled === true || access?.ak_status)
+      );
+    })
+    .map((p) => ({ urlId: String(p.url_id), id: String(p.id || ""), name: String(p.name || "") }));
+}
+
+function frozenProjectError(projects) {
+  const refs = projects
+    .slice(0, 3)
+    .map((p) => `${p.name || "项目"}（${p.urlId}）`)
+    .join("、");
+  const more = projects.length > 3 ? ` 等 ${projects.length} 个` : "";
+  return new MeooError(
+    `Meoo 云服务已冻结：${refs}${more} 的免费体验已到期，冻结期间读不到项目 AK。` +
+      "请先在 Meoo 控制台解冻（需要有效套餐）后重试；不要反复重试，重试不会解冻。",
+    { status: 403 },
+  );
 }
 
 // 项目选择链（纯函数，按优先级返回候选）：
@@ -466,13 +512,83 @@ export function defaultProjectOf(who) {
 }
 
 // 项目列表读不出不算失败：交给正常开通流程（建项目时会再报错）。
-async function projectList(fetchImpl, ak) {
-  try {
-    const data = await cliGet(fetchImpl, "/projects?page=1&page_size=20", ak, "读取已有项目");
-    return Array.isArray(data?.list) ? data.list : [];
-  } catch {
-    return [];
+async function cliProjectList(fetchImpl, ak) {
+  const data = await cliGet(
+    fetchImpl,
+    `/projects?page=1&page_size=${PROJECT_PAGE_SIZE}`,
+    ak,
+    "读取已有项目",
+  );
+  const list = Array.isArray(data?.list) ? data.list : [];
+  const total = Number(data?.total);
+  return { list, total: Number.isFinite(total) ? total : list.length };
+}
+
+// 网页项目列表：CLI 端点不支持翻页，只有它能把 100 条以外的老项目找回来。
+// 需要账号的网页 Cookie（Cookie 登录的账号天然有）；失败就当没有，不影响主流程。
+async function webProjectList(fetchImpl, cookie) {
+  const jar = String(cookie || "").trim();
+  if (!jar) return [];
+  const headers = {
+    Cookie: jar,
+    Referer: `${ORIGIN}/`,
+    Accept: "application/json",
+    "User-Agent": UA,
+  };
+  const out = [];
+  let cursor = null;
+  for (let page = 0; page < MAX_PROJECT_SCAN_PAGES; page += 1) {
+    const query = new URLSearchParams({ page_size: String(PROJECT_PAGE_SIZE) });
+    if (cursor) {
+      query.set("cursor_create", String(cursor.gmt_create ?? ""));
+      query.set("cursor_id", String(cursor.id ?? ""));
+    }
+    const res = await fetchImpl(`${ORIGIN}/api/v1/project/list?${query}`, {
+      headers,
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = await readJson(res, cookieSecrets(jar)).catch(() => null);
+    if (!res.ok || !body || body.success !== true) break;
+    const list = Array.isArray(body?.data?.list) ? body.data.list : [];
+    out.push(...list);
+    const next = body?.data?.nextCursor;
+    if (!body?.data?.hasMore || !next || !list.length) break;
+    if (cursor && String(next.id ?? "") === String(cursor.id ?? "")) break; // 游标没前进，防死循环
+    cursor = next;
   }
+  return out;
+}
+
+function mergeProjectLists(primary, extra) {
+  const out = [];
+  const seen = new Set();
+  for (const project of [...primary, ...extra]) {
+    const urlId = String(project?.url_id || "");
+    if (!urlId || seen.has(urlId)) continue;
+    seen.add(urlId);
+    out.push(project);
+  }
+  return out;
+}
+
+async function projectList(fetchImpl, ak, { cookie = "" } = {}) {
+  let cli = { list: [], total: 0 };
+  try {
+    cli = await cliProjectList(fetchImpl, ak);
+  } catch {
+    cli = { list: [], total: 0 };
+  }
+  // 只有「可能还有下一页」时才去翻网页列表：省掉一次不必要的请求。
+  const maybeMore = cli.total > cli.list.length || cli.list.length >= PROJECT_PAGE_SIZE;
+  if (cookie && maybeMore) {
+    try {
+      const web = await webProjectList(fetchImpl, cookie);
+      if (web.length > cli.list.length) return mergeProjectLists(cli.list, web);
+    } catch {
+      // 网页列表拿不到就用 CLI 这一页
+    }
+  }
+  return cli.list;
 }
 
 // 按候选顺序逐个读云环境凭证，第一个能拿到 meooProjectApiKey 的胜出；
@@ -495,11 +611,108 @@ async function firstProjectAk(fetchImpl, ak, candidates) {
   return null;
 }
 
+// 上游业务错误既可能放在 errCode，也可能放在 error.code / code（不同端点不一样）。
+// 2026-12 实测：开云的 QUOTA_EXCEEDED 是 HTTP 200 + {success:false,errCode,...}，
+// 只判 HTTP 状态会把失败当成功，接着轮询凭证、再到下一次调用继续新建项目。
+function bizErrorOf(body) {
+  const code = String(body?.errCode || body?.error?.code || body?.code || "").trim();
+  const message = String(
+    body?.errMessage || body?.message || body?.detail || body?.error?.message || body?.title || "",
+  ).trim();
+  return { code, message, failed: body?.success === false || Boolean(code) };
+}
+
+function cloudErrorFor(project, biz) {
+  const text = `${biz.code} ${biz.message}`;
+  if (/QUOTA_EXCEEDED|额度|上限|配额/i.test(text)) {
+    return new MeooError(
+      `Meoo 云服务额度已满，无法为项目 ${project} 开通云服务（${biz.message || biz.code}）。` +
+        "免费套餐的云实例被冻结时会占住额度：请先在 Meoo 控制台解冻或升级套餐；" +
+        "不要在额度满时反复重试（每次都会多建一个项目）。",
+      { status: 429 },
+    );
+  }
+  if (/frozen|冻结/i.test(text)) {
+    return new MeooError(
+      `Meoo 项目 ${project} 的云服务已冻结（${biz.message || biz.code}），冻结期间读不到项目 AK。` +
+        "请先在 Meoo 控制台解冻或升级套餐后重试。",
+      { status: 403 },
+    );
+  }
+  return new MeooError(
+    `开通云服务失败（项目 ${project}）：${biz.message || biz.code || "上游未说明原因"}`,
+    { status: 502 },
+  );
+}
+
+// 只对「已经在列表里、还没开通云」的项目补开通；绝不新建。
+// 失败直接抛带原因的错误（额度/冻结/其它），调用方不会再落一个新项目。
+async function openCloud(fetchImpl, ak, project, name) {
+  const res = await fetchImpl(`${ORIGIN}${CLI}/projects/${encodeURIComponent(project)}/cloud`, {
+    method: "POST",
+    headers: { ...bearer(ak), "Content-Type": "application/json" },
+    body: JSON.stringify({ description: `${name} cloud` }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const body = await readJson(res).catch(() => ({}));
+  if (res.status === 401) throw expired();
+  if (res.status === 403) {
+    const biz = bizErrorOf(body);
+    if (/冻结|frozen/i.test(`${biz.code} ${biz.message}`)) throw cloudErrorFor(project, biz);
+    // 403 是项目/权限问题，不是个人登录失效：不要把账号标成需要重新登录。
+    throw new MeooError(
+      `开通云服务被拒（项目 ${project}）：${biz.message || biz.code || "HTTP 403"}`,
+      { status: 403 },
+    );
+  }
+  if (![200, 201, 409].includes(res.status)) {
+    const biz = bizErrorOf(body);
+    throw cloudErrorFor(project, biz.failed ? biz : { code: `HTTP ${res.status}`, message: "" });
+  }
+  const biz = bizErrorOf(body);
+  if (biz.failed) throw cloudErrorFor(project, biz);
+}
+
+const CLOUD_INIT_RETRY_DELAY_MS = 2000;
+const CLOUD_INIT_RETRIES = 5;
+
+async function readProjectAk(fetchImpl, ak, project, { delay, tries }) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= tries; attempt += 1) {
+    if (attempt > 0) await sleepMs(delay);
+    try {
+      const env = await cliGet(
+        fetchImpl,
+        `/projects/${encodeURIComponent(project)}/cloud/environment`,
+        ak,
+        "读取项目凭证",
+      );
+      const key = String(env?.meooProjectApiKey || "");
+      if (key) return key;
+      lastError = new MeooError("项目凭证尚未生成（云服务初始化中）", { status: 503 });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new MeooError("读取项目凭证失败", { status: 502 });
+}
+
+function ownedProjectsNamed(list, userId, name) {
+  const owner = String(userId || "");
+  return (Array.isArray(list) ? list : []).filter(
+    (p) => p?.url_id && String(p?.creator_user_id || "") === owner && String(p?.name || "") === name,
+  );
+}
+
 export async function ensureProjectAk(auth, fetchImpl = fetch) {
   const ak = String(auth?.apiKey || "");
   const userId = String(auth?.userId || "");
+  const cookie = String(auth?.cookie || "");
   if (!ak) throw expired();
   if (auth?.projectAk) return { projectAk: auth.projectAk, project: auth.project || "", reused: true };
+
+  const blockMs = typeof ensureProjectAk.blockMs === "number" ? ensureProjectAk.blockMs : 10 * 60 * 1000;
+  const guard = ensureProjectAk.guard instanceof Map ? ensureProjectAk.guard : (ensureProjectAk.guard = new Map());
 
   const selection = {
     userId,
@@ -509,7 +722,7 @@ export async function ensureProjectAk(auth, fetchImpl = fetch) {
   };
 
   // 1) 按选择链复用已开通项目（省一次云额度）；MEOO_PROJECT_ID 无匹配会直接抛。
-  const list = await projectList(fetchImpl, ak);
+  const list = await projectList(fetchImpl, ak, { cookie });
   const candidates = selectProjectCandidates(list, selection);
   const explicit = String(selection.envProjectId ?? "").trim();
   let reusable;
@@ -528,8 +741,48 @@ export async function ensureProjectAk(auth, fetchImpl = fetch) {
   }
   if (reusable) return { ...reusable, reused: true };
 
-  // 2) 建项目（POST；name 用账号尾号便于人在控制台认出）
+  // 名字是建项目时用的固定名字，能在列表里认出「历史上由本插件建过的项目」。
   const name = `magpie-meoo-${userId.slice(-4) || "x"}`;
+  const frozen = frozenProjects(list, userId);
+  const named = ownedProjectsNamed(list, userId, name);
+
+  // 2) 已有同名项目但云服务没开通：先把它开通，而不是再建一个。
+  //    这是 2026-12 那次「一个账号建出 1200+ 个项目」的直接修复点。
+  const openable = named.find((p) => {
+    const access = p?.custom_conf?.service_access ?? {};
+    if (UNUSABLE_PROJECT_STATUS.test(projectStatusOf(p))) return false;
+    return access?.enabled !== true || String(access?.ak_status || "") !== "active";
+  });
+  if (openable && !explicit) {
+    const project = String(openable.url_id);
+    const delay = typeof ensureProjectAk.retryDelayMs === "number" ? ensureProjectAk.retryDelayMs : CLOUD_INIT_RETRY_DELAY_MS;
+    const tries = typeof ensureProjectAk.tries === "number" ? ensureProjectAk.tries : CLOUD_INIT_RETRIES;
+    try {
+      await openCloud(fetchImpl, ak, project, name);
+      const projectAk = await readProjectAk(fetchImpl, ak, project, { delay, tries });
+      guard.delete(userId);
+      return { project, projectAk, reused: true };
+    } catch (error) {
+      guard.set(userId, { at: Date.now(), error });
+      // 额度满 + 账号里有冻结项目 ⇒ 冻结实例就是占额度的那个，报得更具体。
+      if (frozen.length && /额度|上限|配额|QUOTA|冻结|frozen/i.test(String(error?.message || ""))) {
+        throw frozenProjectError(frozen);
+      }
+      throw error;
+    }
+  }
+
+  // 3) 没有同名可开通项目，但账号里有冻结项目：实例额度多半被它占着。
+  //    这时新建只会多留一个孤儿项目，直接把原因报出来。
+  if (frozen.length && !explicit) throw frozenProjectError(frozen);
+
+  // 4) 建项目之前先看冷却闸：上一次开通失败（额度满/冻结）后的短窗口内不再
+  //    新建。放在这里而不是函数开头，是为了「用户刚解冻/升级」时仍能先走
+  //    上面的复用路径，不被旧错误挡住。
+  const blocked = guard.get(userId);
+  if (blocked && blockMs > 0 && Date.now() - blocked.at < blockMs) throw blocked.error;
+
+  // 5) 建项目（POST；name 用账号尾号便于人在控制台认出）
   const createRes = await fetchImpl(`${ORIGIN}${CLI}/projects`, {
     method: "POST",
     headers: { ...bearer(ak), "Content-Type": "application/json" },
@@ -538,14 +791,21 @@ export async function ensureProjectAk(auth, fetchImpl = fetch) {
   });
   const createdBody = await readJson(createRes, [ak]);
   if (createRes.status === 401 || createRes.status === 403) throw expired();
-  const biz = String(createdBody?.error?.code || createdBody?.code || "");
-  if (biz === "QUOTA_EXCEEDED") {
+  const createBiz = bizErrorOf(createdBody);
+  if (createBiz.code === "QUOTA_EXCEEDED") {
     // 云额度满：只读地按同一选择链找本人已有项目复用，找不到就把原始错误抛出去
-    const fallbackList = await projectList(fetchImpl, ak);
+    const fallbackList = await projectList(fetchImpl, ak, { cookie });
     const fallbackCandidates = selectProjectCandidates(fallbackList, selection);
     const fallback = await firstProjectAk(fetchImpl, ak, fallbackCandidates);
     if (fallback) return { ...fallback, reused: true };
-    throw new MeooError("Meoo 云服务额度已满，且没有可复用的已开通项目");
+    if (frozen.length) throw frozenProjectError(frozen);
+    throw new MeooError(
+      "Meoo 云服务额度已满，且没有可复用的已开通项目（" + (createBiz.message || createBiz.code) + "）",
+      { status: 429 },
+    );
+  }
+  if (createBiz.failed) {
+    throw new MeooError(`建项目失败：${createBiz.message || createBiz.code}`, { status: 502 });
   }
   if (!createRes.ok) {
     throw new MeooError(`建项目失败: HTTP ${createRes.status}`, { status: createRes.status });
@@ -553,35 +813,23 @@ export async function ensureProjectAk(auth, fetchImpl = fetch) {
   const project = String(createdBody?.data?.url_id || "");
   if (!project) throw new MeooError("建项目响应缺少 url_id");
 
-  // 3) 开通云服务（409 = 已开通）
-  const cloudRes = await fetchImpl(`${ORIGIN}${CLI}/projects/${encodeURIComponent(project)}/cloud`, {
-    method: "POST",
-    headers: { ...bearer(ak), "Content-Type": "application/json" },
-    body: JSON.stringify({ description: `${name} cloud` }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  await readJson(cloudRes).catch(() => ({}));
-  if (cloudRes.status === 401 || cloudRes.status === 403) throw expired();
-  if (![200, 201, 409].includes(cloudRes.status)) {
-    throw new MeooError(`开通云服务失败: HTTP ${cloudRes.status}`, { status: cloudRes.status });
-  }
-
-  // 4) 读凭证（云服务异步初始化，退避重试；间隔可通过 opts 传 0 便于测试）
-  const delay = typeof ensureProjectAk.retryDelayMs === "number" ? ensureProjectAk.retryDelayMs : 2000;
-  const tries = typeof ensureProjectAk.tries === "number" ? ensureProjectAk.tries : 5;
-  let lastError = null;
-  for (let attempt = 0; attempt <= tries; attempt += 1) {
-    if (attempt > 0) await sleepMs(delay);
-    try {
-      const env = await cliGet(fetchImpl, `/projects/${encodeURIComponent(project)}/cloud/environment`, ak, "读取项目凭证");
-      const key = String(env?.meooProjectApiKey || "");
-      if (key) return { project, projectAk: key, reused: false };
-      lastError = new MeooError("项目凭证尚未生成（云服务初始化中）");
-    } catch (e) {
-      lastError = e;
+  // 6) 开通云服务（409 = 已开通）+ 读凭证。
+  //    业务失败（额度满/冻结）必须在这里抛出来并记入 guard —— 否则 models 钩子
+  //    每次刷新都会再建一个项目。
+  const delay = typeof ensureProjectAk.retryDelayMs === "number" ? ensureProjectAk.retryDelayMs : CLOUD_INIT_RETRY_DELAY_MS;
+  const tries = typeof ensureProjectAk.tries === "number" ? ensureProjectAk.tries : CLOUD_INIT_RETRIES;
+  try {
+    await openCloud(fetchImpl, ak, project, name);
+    const projectAk = await readProjectAk(fetchImpl, ak, project, { delay, tries });
+    guard.delete(userId);
+    return { project, projectAk, reused: false };
+  } catch (error) {
+    guard.set(userId, { at: Date.now(), error });
+    if (frozen.length && /额度|上限|配额|QUOTA|冻结|frozen/i.test(String(error?.message || ""))) {
+      throw frozenProjectError(frozen);
     }
+    throw error;
   }
-  throw lastError ?? new MeooError("读取项目凭证失败");
 }
 
 // ── Cookie 登录（网页会话 → 全套凭证一步到位）────────────────────────
@@ -651,11 +899,23 @@ export async function loginByCookie(cookie, fetchImpl = fetch) {
 
 export async function modelCatalog(projectAk, fetchImpl = fetch) {
   const res = await fetchImpl(`${GATEWAY}/models`, {
-    headers: { Authorization: `Bearer ${projectAk}`, Accept: "application/json" },
+    headers: { Authorization: `Bearer ${projectAk}`, Accept: "application/json", "User-Agent": UA },
     signal: AbortSignal.timeout(15_000),
   });
-  if (res.status === 401 || res.status === 403) throw expired();
   const body = await readJson(res, [projectAk]);
+  if (res.status === 401 || res.status === 403) {
+    // 这里的 401/403 只可能是「项目 AK 不被接受」（项目被删/冻结、AK 轮换），
+    // 不是个人登录失效。标成 signIn expired 会让宿主要求用户重新登录，
+    // 而真正该做的是重新读取/换取项目 AK。
+    const biz = bizErrorOf(body);
+    const error = new MeooError(
+      `Meoo 项目 AK 被拒（HTTP ${res.status}）：${biz.message || biz.code || "上游未说明原因"}`,
+      { status: res.status },
+    );
+    error.code = biz.code;
+    error.projectAkRejected = true;
+    throw error;
+  }
   // 上游实测两种形状：OpenAI 的 {data:[{id}]} 和 meoo 自己的
   // {models:["id",…], defaultModel}（2026-11 实测后者）。
   const rows = Array.isArray(body?.data) ? body.data : [];
